@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/attachment.dart';
+import 'image_attachments.dart';
+
 /// 只管理输入展示；草稿、发送状态和发送事件由聊天页面提供。
 class ChatComposer extends StatelessWidget {
   const ChatComposer({
@@ -10,6 +13,9 @@ class ChatComposer extends StatelessWidget {
     this.enabled = true,
     this.busy = false,
     this.error,
+    this.images = const [],
+    this.onAddImages,
+    this.onRemoveImage,
   });
 
   final TextEditingController controller;
@@ -17,6 +23,9 @@ class ChatComposer extends StatelessWidget {
   final bool enabled;
   final bool busy;
   final String? error;
+  final List<ImageDraft> images;
+  final VoidCallback? onAddImages;
+  final ValueChanged<int>? onRemoveImage;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +40,7 @@ class ChatComposer extends StatelessWidget {
         final canSend =
             enabled &&
             !busy &&
-            value.text.trim().isNotEmpty &&
+            (value.text.trim().isNotEmpty || images.isNotEmpty) &&
             value.composing.isCollapsed;
         void submit() {
           if (canSend) onSend();
@@ -55,6 +64,20 @@ class ChatComposer extends StatelessWidget {
                     child: Text(error!, style: TextStyle(color: colors.error)),
                   ),
                 ),
+              if (images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SizedBox(
+                    height: 88,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ImageAttachments(
+                        drafts: images,
+                        onRemove: busy ? null : onRemoveImage,
+                      ),
+                    ),
+                  ),
+                ),
               Material(
                 color: colors.surfaceContainerLow,
                 shape: RoundedRectangleBorder(
@@ -66,6 +89,13 @@ class ChatComposer extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      if (onAddImages != null)
+                        IconButton(
+                          key: const ValueKey('add-chat-images'),
+                          tooltip: '添加图片',
+                          onPressed: enabled && !busy ? onAddImages : null,
+                          icon: const Icon(Icons.add_photo_alternate_outlined),
+                        ),
                       Expanded(
                         child: TextField(
                           key: const ValueKey('chat-input'),

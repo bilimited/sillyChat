@@ -35,14 +35,32 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
   @override
-  Set<int> get supportedVersions => const {1, 2, 3};
+  Set<int> get supportedVersions => const {1, 2, 3, 4};
 
   @override
   Conversation decode(Map<String, dynamic> json) {
     if (json['schemaVersion'] == 1) {
       throw const FormatException('v1 会话骨架缺少模式和角色绑定，需要显式迁移');
+    }
+    if (json['schemaVersion'] == 2 || json['schemaVersion'] == 3) {
+      return Conversation.fromJson({
+        ...json,
+        'messages': [
+          for (final message in json['messages'] as List)
+            {
+              ...message as Map<String, dynamic>,
+              'versions': [
+                for (final version in message['versions'] as List)
+                  {
+                    ...version as Map<String, dynamic>,
+                    'attachmentIds': <String>[],
+                  },
+              ],
+            },
+        ],
+      });
     }
     return Conversation.fromJson(json);
   }

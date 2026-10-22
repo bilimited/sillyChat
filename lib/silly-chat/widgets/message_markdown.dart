@@ -1,0 +1,89 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as md;
+
+/// 普通消息与后续特殊消息共用的正文，不读取消息状态或旧版控制器。
+class MessageMarkdown extends StatelessWidget {
+  const MessageMarkdown({
+    super.key,
+    required this.content,
+    this.style,
+    this.onTapLink,
+    this.onTap,
+  });
+
+  final String content;
+  final TextStyle? style;
+  final ValueChanged<String>? onTapLink;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = theme.textTheme.bodyLarge!.copyWith(height: 1.5).merge(style);
+    final foreground = text.color ?? colors.onSurface;
+    TextStyle heading(TextStyle? base) => base!.copyWith(color: foreground);
+    return SelectionArea(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.translucent,
+        child: MarkdownBody(
+          data: content,
+          softLineBreak: true,
+          extensionSet: md.ExtensionSet.gitHubFlavored,
+          onTapLink: (_, href, _) {
+            if (href != null) onTapLink?.call(href);
+          },
+          styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+            p: text,
+            h1: heading(theme.textTheme.headlineSmall),
+            h2: heading(theme.textTheme.titleLarge),
+            h3: heading(theme.textTheme.titleMedium),
+            h4: heading(theme.textTheme.bodyLarge),
+            h5: heading(theme.textTheme.bodyLarge),
+            h6: heading(theme.textTheme.bodyLarge),
+            a: TextStyle(
+              color: foreground,
+              decoration: TextDecoration.underline,
+            ),
+            listBullet: text,
+            checkbox: text,
+            blockquote: text.copyWith(fontStyle: FontStyle.italic),
+            blockquoteDecoration: BoxDecoration(
+              color: foreground.withValues(alpha: .04),
+              border: Border(
+                left: BorderSide(
+                  color: foreground.withValues(alpha: .4),
+                  width: 3,
+                ),
+              ),
+            ),
+            code: text.copyWith(
+              fontFamily: 'monospace',
+              fontSize: text.fontSize! * .9,
+              backgroundColor: foreground.withValues(alpha: .08),
+            ),
+            codeblockDecoration: BoxDecoration(
+              color: foreground.withValues(alpha: .06),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            tableHead: text.copyWith(fontWeight: FontWeight.w600),
+            tableBody: text,
+            // 由渲染器提供横向滚动，宽表格不挤压正文或撑破气泡。
+            tableColumnWidth: const IntrinsicColumnWidth(),
+            tableBorder: TableBorder.all(
+              color: foreground.withValues(alpha: .2),
+            ),
+            horizontalRuleDecoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: foreground.withValues(alpha: .25)),
+              ),
+            ),
+            textScaler: MediaQuery.textScalerOf(context),
+          ),
+        ),
+      ),
+    );
+  }
+}

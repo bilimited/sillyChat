@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'attachment_test_support.dart';
+import 'package:flutter_example/silly-chat/models/attachment.dart';
+import 'package:flutter_example/silly-chat/repositories/attachment_repository.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_images.dart';
 import 'dart:io';
 import 'package:flutter_example/silly-chat/models/app_settings.dart';
 import 'package:flutter_example/silly-chat/notifiers/settings_notifier.dart';
@@ -114,6 +118,157 @@ void main() {
     container.dispose();
     await directory.delete(recursive: true);
   });
+
+  test(
+    'image-only send stores references and sends image bytes to the model',
+    () async {
+      final image = await testImage();
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.sendAndReply('', images: [image]);
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final request = adapter.requests.single.data as Map;
+      final parts = (request['messages'] as List).last['content'] as List;
+      expect(parts.single['type'], 'image_url');
+      expect(
+        parts.single['image_url']['url'],
+        startsWith('data:image/png;base64,'),
+      );
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.first.content, '');
+      expect(saved.messages.first.activeVersion.attachmentIds, [
+        image.attachment.id,
+      ]);
+      expect(
+        saved.messages.first.toJson().toString(),
+        isNot(contains('base64')),
+      );
+      await chat.editMessage(saved.messages.first.id, '说明');
+      expect(
+        (await repository.get(id))!.messages.first.activeVersion.attachmentIds,
+        [image.attachment.id],
+      );
+      await chat.editMessage(saved.messages.first.id, '仅文字', attachmentIds: []);
+      final edited = (await repository.get(id))!.messages.first;
+      expect(edited.versions.first.attachmentIds, [image.attachment.id]);
+      expect(edited.activeVersion.attachmentIds, isEmpty);
+    },
+  );
+
+  test(
+    'unsupported image context is blocked before user save; retry checks only its prefix',
+    () async {
+      final image = await testImage();
+      await (await container.read(
+        attachmentRepositoryProvider.future,
+      )).save(image);
+      final chat = container.read(chatProvider(id).notifier);
+      final before = await chat.addCharacterMessage(character.id, '没有图片的前缀');
+      await chat.send('图片历史', attachmentIds: [image.attachment.id]);
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(
+              providerId: 'builtin_deepseek',
+              modelId: 'deepseek-v4-pro',
+            ),
+          );
+      await expectLater(chat.sendAndReply('新文字'), throwsA(isA<ApiException>()));
+      expect((await repository.get(id))!.messages, hasLength(2));
+      expect(adapter.requests, isEmpty);
+      await chat.generateReply(regenerateMessageId: before.id);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(adapter.requests, hasLength(1));
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, contains('不支持图像输入'));
+      expect(adapter.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'unknown image capability requires approval for this provider and model',
+    () async {
+      final image = await testImage();
+      final chat = container.read(chatProvider(id).notifier);
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(
+              providerId: 'builtin_deepseek',
+              modelId: 'unknown-image-model',
+            ),
+          );
+      String? key;
+      try {
+        await chat.sendAndReply('图片', images: [image]);
+        fail('Expected unknown capability');
+      } on UnknownImageCapability catch (error) {
+        key = error.modelKey;
+      }
+      expect((await repository.get(id))!.messages, isEmpty);
+      expect(adapter.requests, isEmpty);
+      await chat.sendAndReply(
+        '图片',
+        images: [image],
+        approvedImageModelKey: key,
+      );
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(adapter.requests, hasLength(1));
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(
+              providerId: 'builtin_deepseek',
+              modelId: 'another-unknown-model',
+            ),
+          );
+      await expectLater(
+        chat.sendAndReply('新消息', approvedImageModelKey: key),
+        throwsA(isA<UnknownImageCapability>()),
+      );
+      expect((await repository.get(id))!.messages, hasLength(2));
+    },
+  );
+
+  test(
+    'failed message save can retry the same image without duplicating attachments',
+    () async {
+      final image = await testImage();
+      final chat = container.read(chatProvider(id).notifier);
+      repository.failSave = true;
+      await expectLater(
+        chat.sendAndReply('图片', images: [image]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect((await repository.get(id))!.messages, isEmpty);
+      repository.failSave = false;
+      await chat.sendAndReply('图片', images: [image]);
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final attachments = await container.read(
+        attachmentRepositoryProvider.future,
+      );
+      expect(
+        await (await attachments.file(
+          AttachmentPurpose.messages,
+          image.attachment.id,
+        )).readAsBytes(),
+        image.bytes,
+      );
+      final files =
+          await Directory(
+            '${directory.path}/attachments/messages',
+          ).list().toList();
+      expect(
+        files.whereType<File>().where((f) => f.path.endsWith('.png')),
+        hasLength(1),
+      );
+      expect((await repository.get(id))!.messages, hasLength(2));
+    },
+  );
 
   test(
     'send bridges prompt and selected history to API and persists a complete reply',

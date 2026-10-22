@@ -1,7 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/character.dart';
+import '../../models/attachment.dart';
+import '../../repositories/attachment_repository.dart';
+import '../../widgets/image_attachment_picker.dart';
+import 'avatar_crop_page.dart';
 import '../../widgets/character_avatar.dart';
 import '../../notifiers/character_notifier.dart';
 
@@ -24,6 +30,10 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   late final TextEditingController _brief;
   late final List<CharacterRelation> _relations;
   bool _saving = false;
+  bool _pickingAvatar = false;
+  ImageDraft? _avatarDraft;
+  String? _savedDraftId;
+  bool _removeAvatar = false;
   bool _allowPop = false;
 
   bool get _isRoleplay => widget.kind == CharacterKind.roleplay;
@@ -53,7 +63,9 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         original is RoleplayCharacter
             ? original.relations
             : <CharacterRelation>[];
-    return _name.text != (original?.name ?? '') ||
+    return _avatarDraft != null ||
+        (_removeAvatar && original?.avatarId != null) ||
+        _name.text != (original?.name ?? '') ||
         _prompt.text != (original?.prompt ?? '') ||
         _brief.text != (original is RoleplayCharacter ? original.brief : '') ||
         _relations.length != originalRelations.length ||
@@ -81,7 +93,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _requestClose() async {
-    if (_saving) return;
+    if (_saving || _pickingAvatar) return;
     if (_dirty) {
       final discard = await showDialog<bool>(
         context: context,
@@ -107,12 +119,19 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _save() async {
-    if (_saving || !_formKey.currentState!.validate()) return;
+    if (_saving || _pickingAvatar || !_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     try {
       final notifier = ref.read(charactersProvider.notifier);
       final original = widget.character;
+      final draft = _avatarDraft;
+      if (draft != null && _savedDraftId != draft.attachment.id) {
+        await (await ref.read(attachmentRepositoryProvider.future)).save(draft);
+        _savedDraftId = draft.attachment.id;
+      }
+      final avatarId =
+          _removeAvatar ? null : draft?.attachment.id ?? original?.avatarId;
       final name = _name.text.trim();
       late final Character saved;
       if (original != null) {
@@ -120,21 +139,33 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
             original is RoleplayCharacter
                 ? original.copyWith(
                   name: name,
+                  avatarId: avatarId,
+                  clearAvatar: _removeAvatar,
                   prompt: _prompt.text,
                   brief: _brief.text,
                   relations: _relations,
                 )
-                : original.copyWith(name: name, prompt: _prompt.text);
+                : original.copyWith(
+                  name: name,
+                  prompt: _prompt.text,
+                  avatarId: avatarId,
+                  clearAvatar: _removeAvatar,
+                );
         await notifier.save(saved);
       } else if (_isRoleplay) {
         saved = await notifier.createRoleplay(
           name,
           prompt: _prompt.text,
+          avatarId: avatarId,
           brief: _brief.text,
           relations: _relations,
         );
       } else {
-        saved = await notifier.createAssistant(name, prompt: _prompt.text);
+        saved = await notifier.createAssistant(
+          name,
+          prompt: _prompt.text,
+          avatarId: avatarId,
+        );
       }
       if (mounted) _finish(saved);
     } catch (_) {
@@ -143,6 +174,46 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('保存失败，修改已保留，请重试')));
+    }
+  }
+
+  Future<void> _pickAvatar() async {
+    if (_saving || _pickingAvatar) return;
+    setState(() => _pickingAvatar = true);
+    try {
+      final drafts = await ref
+          .read(imageAttachmentPickerProvider)
+          .pick(AttachmentPurpose.avatars);
+      if (!mounted || drafts.isEmpty) return;
+      final cropBytes = await AttachmentRepository.avatarCropBytes(
+        drafts.single.bytes,
+      );
+      if (!mounted) return;
+      final cropped = await Navigator.of(context).push<Uint8List>(
+        MaterialPageRoute(builder: (_) => AvatarCropPage(bytes: cropBytes)),
+      );
+      if (cropped == null) return;
+      final draft = await AttachmentRepository.prepareImage(
+        cropped,
+        name: drafts.single.attachment.originalName,
+        purpose: AttachmentPurpose.avatars,
+      );
+      if (mounted)
+        setState(() {
+          _avatarDraft = draft;
+          _removeAvatar = false;
+        });
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is FormatException ? error.message : '无法读取头像，请重新选择',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _pickingAvatar = false);
     }
   }
 
@@ -173,7 +244,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     final characters = ref.watch(charactersProvider).asData?.value.items;
     final candidates = characters ?? <Character>[];
     return PopScope(
-      canPop: _allowPop || (!_dirty && !_saving),
+      canPop: _allowPop || (!_dirty && !_saving && !_pickingAvatar),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _requestClose();
       },
@@ -184,7 +255,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           actions: [
             TextButton.icon(
               key: const ValueKey('save-character'),
-              onPressed: _saving ? null : _save,
+              onPressed: _saving || _pickingAvatar ? null : _save,
               icon:
                   _saving
                       ? const SizedBox.square(
@@ -211,11 +282,23 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                   children: [
                     Row(
                       children: [
-                        CharacterAvatar(
-                          character: widget.character,
-                          kind: widget.kind,
-                          radius: 36,
-                        ),
+                        if (_avatarDraft != null)
+                          ClipOval(
+                            child: Image.memory(
+                              _avatarDraft!.bytes,
+                              width: 72,
+                              height: 72,
+                              fit: BoxFit.cover,
+                              cacheWidth: 144,
+                            ),
+                          )
+                        else
+                          CharacterAvatar(
+                            character: widget.character,
+                            kind: widget.kind,
+                            radius: 36,
+                            clearAvatar: _removeAvatar,
+                          ),
                         const SizedBox(width: 20),
                         Expanded(
                           child: Column(
@@ -237,6 +320,47 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                         ),
                       ],
                     ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          key: const ValueKey('pick-avatar'),
+                          onPressed:
+                              _saving || _pickingAvatar ? null : _pickAvatar,
+                          icon: const Icon(Icons.crop),
+                          label: Text(_pickingAvatar ? '正在读取…' : '选择并裁剪头像'),
+                        ),
+                        if (_avatarDraft != null ||
+                            (!_removeAvatar &&
+                                widget.character?.avatarId != null))
+                          TextButton(
+                            onPressed:
+                                _saving || _pickingAvatar
+                                    ? null
+                                    : () => setState(() {
+                                      _avatarDraft = null;
+                                      _removeAvatar = true;
+                                    }),
+                            child: const Text('移除头像'),
+                          ),
+                      ],
+                    ),
+                    if (!_removeAvatar &&
+                        _avatarDraft == null &&
+                        widget.character?.avatarId != null)
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final file = ref.watch(
+                            attachmentFileProvider((
+                              purpose: AttachmentPurpose.avatars,
+                              id: widget.character!.avatarId!,
+                            )),
+                          );
+                          return file.hasError
+                              ? const Text('头像缺失或损坏，请重新选择')
+                              : const SizedBox.shrink();
+                        },
+                      ),
                     const SizedBox(height: 28),
                     TextFormField(
                       key: const ValueKey('character-name'),

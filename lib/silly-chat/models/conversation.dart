@@ -201,7 +201,7 @@ final class ConversationSummary extends NamedEntity {
           conversation.messages.isEmpty
               ? null
               : String.fromCharCodes(
-                conversation.messages.last.content.runes.take(160),
+                _previewText(conversation.messages.last).runes.take(160),
               ),
       firstUserMessage = _firstUserMessage(conversation.messages),
       super(id: conversation.id, name: conversation.name);
@@ -228,15 +228,19 @@ final class ConversationSummary extends NamedEntity {
     'firstUserMessage': firstUserMessage,
   };
 
+  static String _previewText(Message message) =>
+      message.content.trim().isEmpty &&
+              message.activeVersion.attachmentIds.isNotEmpty
+          ? '[图片]'
+          : message.content;
+
   static String? _firstUserMessage(List<Message> messages) {
     for (final message in messages) {
       if (message.sender is UserSender) {
         return String.fromCharCodes(
-          message.content
-              .trim()
-              .replaceAll(RegExp(r'\s+'), ' ')
-              .runes
-              .take(160),
+          _previewText(
+            message,
+          ).trim().replaceAll(RegExp(r'\s+'), ' ').runes.take(160),
         );
       }
     }

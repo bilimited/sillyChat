@@ -6,6 +6,9 @@ import 'package:uuid/uuid.dart';
 import '../api/api.dart' as api;
 import '../models/conversation.dart';
 import '../models/message.dart';
+import '../models/attachment.dart';
+import '../repositories/attachment_repository.dart';
+import 'chat_images.dart';
 import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
 import 'conversation_notifier.dart';
@@ -106,31 +109,74 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   }
 
   /// 仅保存用户消息；普通聊天返回自动回复目标，群聊目标为 null。
-  Future<({Message message, String? replyCharacterId})> send(String content) =>
-      _serial((repository) async {
+  Future<({Message message, String? replyCharacterId})> send(
+    String content, {
+    List<String> attachmentIds = const [],
+  }) => _serial((repository) async {
+    final current = await _current();
+    final message = await _add(
+      repository,
+      current,
+      const UserSender(),
+      content,
+      attachmentIds: attachmentIds,
+    );
+    return (
+      message: message,
+      replyCharacterId: switch (current) {
+        DirectConversation(:final characterId) => characterId,
+        GroupConversation() => null,
+      },
+    );
+  });
+
+  /// 用户消息成功落盘即返回；后台生成失败由 chatReplyProvider 单独报告，
+  /// 不让界面误以为用户消息发送失败而重复发送。
+  Future<void> sendAndReply(
+    String content, {
+    List<ImageDraft> images = const [],
+    String? approvedImageModelKey,
+  }) async {
+    final link = ref.keepAlive();
+    try {
+      await _serial((repository) async {
         final current = await _current();
-        final message = await _add(
+        if (images.length > AttachmentRepository.maxImagesPerMessage) {
+          throw const FormatException('每条消息最多选择 8 张图片');
+        }
+        if (images.any(
+          (d) => d.attachment.purpose != AttachmentPurpose.messages,
+        )) {
+          throw const FormatException('只能发送聊天分类的图片附件');
+        }
+        final ids = images.map((d) => d.attachment.id).toList();
+        await ref
+            .read(chatImagesProvider)
+            .check(
+              withImageDraftMessage(current, content, ids),
+              approvedModelKey: approvedImageModelKey,
+              drafts: images,
+            );
+        if (images.isNotEmpty) {
+          final attachments = await ref.read(
+            attachmentRepositoryProvider.future,
+          );
+          for (final image in images) {
+            await attachments.save(image);
+          }
+        }
+        await _add(
           repository,
           current,
           const UserSender(),
           content,
-        );
-        return (
-          message: message,
-          replyCharacterId: switch (current) {
-            DirectConversation(:final characterId) => characterId,
-            GroupConversation() => null,
-          },
+          attachmentIds: ids,
         );
       });
-
-  /// 用户消息成功落盘即返回；后台生成失败由 chatReplyProvider 单独报告，
-  /// 不让界面误以为用户消息发送失败而重复发送。
-  Future<void> sendAndReply(String content) async {
-    final link = ref.keepAlive();
-    try {
-      final sent = await send(content);
-      if (sent.replyCharacterId != null) unawaited(generateReply());
+      final sent = await _current();
+      if (sent is DirectConversation) {
+        unawaited(generateReply(approvedImageModelKey: approvedImageModelKey));
+      }
     } finally {
       link.close();
     }
@@ -143,7 +189,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
 
   /// UI → 业务上下文 → API → 版本/文件的桥接。整个生成占用此会话的修改队列，
   /// 同一会话不能并发生成或编辑；不同会话互不阻塞。
-  Future<void> generateReply({String? regenerateMessageId}) {
+  Future<void> generateReply({
+    String? regenerateMessageId,
+    String? approvedImageModelKey,
+  }) {
     if (_replyBusy) return Future.value();
     // 订阅使请求状态与本会话一起保活，而不是把所有历史会话常驻内存。
     final generationLink = ref.keepAlive();
@@ -173,14 +222,22 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         regenerateMessageId: regenerateMessageId,
         preset: preset,
         now: requestTime,
+        imageForId: ChatImages.reference,
       );
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');
       final resolved = await resolveChatModel(ref);
       final client = resolved.client;
+      ChatImages.checkCapability(
+        messages,
+        client,
+        resolved.model,
+        approvedImageModelKey,
+      );
+      final hydrated = await ref.read(chatImagesProvider).hydrate(messages);
       final request = api.ChatRequest(
         model: resolved.model.id,
         modelOverride: resolved.model,
-        messages: messages,
+        messages: hydrated,
       );
       if (_cancelReply)
         throw const api.ApiException(api.ApiErrorType.cancelled, '回复已停止。');
@@ -299,8 +356,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
                 ChatReplyState(
                   error: switch (error) {
                     api.ApiException(:final message) => message,
+                    UnknownImageCapability(:final message) => message,
                     StateError(:final message) => message,
-                    FormatException(:final message) => '配置无法读取：$message',
+                    FormatException(:final message) => '数据无法读取：$message',
                     _ => '回复或保存失败，已收到的内容会保留，请重试。',
                   },
                   retryMessageId: retryId,
@@ -331,13 +389,17 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     ConversationRepository repository,
     Conversation current,
     MessageSender sender,
-    String content,
-  ) async {
-    if (content.trim().isEmpty) throw ArgumentError('消息内容不能为空');
+    String content, {
+    List<String> attachmentIds = const [],
+  }) async {
+    if (content.trim().isEmpty && attachmentIds.isEmpty)
+      throw ArgumentError('消息内容不能为空');
+    await _validateAttachments(attachmentIds);
     final now = DateTime.now().toUtc();
     final version = MessageVersion(
       id: const Uuid().v4(),
       content: content,
+      attachmentIds: attachmentIds,
       createdAt: now,
     );
     final message = Message(
@@ -358,28 +420,34 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   }
 
   /// 编辑新增完整版本，不覆盖原文；后续消息保持原样。
-  Future<MessageVersion> editMessage(String messageId, String content) =>
-      _serial((repository) async {
-        if (content.trim().isEmpty) throw ArgumentError('消息内容不能为空');
-        final current = await _current();
-        final index = _messageIndex(current, messageId);
-        final original = current.messages[index];
-        final version = MessageVersion(
-          id: const Uuid().v4(),
-          content: content,
-          createdAt: DateTime.now(),
-        );
-        final messages = current.messages.toList();
-        messages[index] = original.copyWith(
-          versions: [...original.versions, version],
-          activeVersionId: version.id,
-        );
-        await _publish(
-          repository,
-          current.copyWith(messages: messages, updatedAt: DateTime.now()),
-        );
-        return version;
-      });
+  Future<MessageVersion> editMessage(
+    String messageId,
+    String content, {
+    List<String>? attachmentIds,
+  }) => _serial((repository) async {
+    final current = await _current();
+    final index = _messageIndex(current, messageId);
+    final original = current.messages[index];
+    final ids = attachmentIds ?? original.activeVersion.attachmentIds;
+    if (content.trim().isEmpty && ids.isEmpty) throw ArgumentError('消息内容不能为空');
+    if (attachmentIds != null) await _validateAttachments(ids);
+    final version = MessageVersion(
+      id: const Uuid().v4(),
+      content: content,
+      attachmentIds: ids,
+      createdAt: DateTime.now(),
+    );
+    final messages = current.messages.toList();
+    messages[index] = original.copyWith(
+      versions: [...original.versions, version],
+      activeVersionId: version.id,
+    );
+    await _publish(
+      repository,
+      current.copyWith(messages: messages, updatedAt: DateTime.now()),
+    );
+    return version;
+  });
 
   Future<void> selectVersion(String messageId, String versionId) =>
       _serial((repository) async {
@@ -402,6 +470,17 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       current.copyWith(messages: messages, updatedAt: DateTime.now()),
     );
   });
+
+  Future<void> _validateAttachments(List<String> ids) async {
+    if (ids.length > AttachmentRepository.maxImagesPerMessage) {
+      throw const FormatException('每条消息最多选择 8 张图片');
+    }
+    if (ids.isEmpty) return;
+    final attachments = await ref.read(attachmentRepositoryProvider.future);
+    for (final id in ids) {
+      await attachments.file(AttachmentPurpose.messages, id);
+    }
+  }
 
   int _messageIndex(Conversation current, String messageId) {
     final index = current.messages.indexWhere(

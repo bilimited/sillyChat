@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/character.dart';
+import '../../models/attachment.dart';
+import '../../api/api.dart' as api;
+import '../../notifiers/chat_images.dart';
+import '../../repositories/attachment_repository.dart';
+import '../../widgets/image_attachment_picker.dart';
 import '../../models/conversation.dart';
 import '../../models/message.dart';
 import '../../notifiers/character_notifier.dart';
@@ -13,6 +19,7 @@ import '../../notifiers/conversation_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/chat_composer.dart';
 import '../../widgets/message_bubble.dart';
+import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
 import '../../widgets/conversation_index_warning.dart';
 import 'message_editor_dialog.dart';
@@ -29,6 +36,10 @@ class ChatPage extends ConsumerStatefulWidget {
     this.onEditCharacter,
     this.onConversationCreated,
     this.onOpenSettings,
+    this.localSender = const UserSender(),
+    this.messageBodyStyle,
+    this.showMessageAvatars = true,
+    this.showMessageNames = true,
   });
 
   final String? conversationId;
@@ -38,6 +49,12 @@ class ChatPage extends ConsumerStatefulWidget {
   final ValueChanged<Character>? onEditCharacter;
   final ValueChanged<String>? onConversationCreated;
   final VoidCallback? onOpenSettings;
+
+  /// 当前展示视角；不改变消息身份或发送/生成业务规则。
+  final MessageSender localSender;
+  final MessageBodyStyle? messageBodyStyle;
+  final bool showMessageAvatars;
+  final bool showMessageNames;
 
   @override
   ConsumerState<ChatPage> createState() => _ChatPageState();
@@ -49,6 +66,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   late String? _conversationId = widget.conversationId;
   String? _selectedMessageId;
   String? _sendError;
+  final _images = <ImageDraft>[];
+  bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
 
@@ -65,8 +84,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Future<void> _send(Character? character) async {
-    if (_sending || _input.text.trim().isEmpty) return;
+    if (_sending ||
+        _pickingImages ||
+        (_input.text.trim().isEmpty && _images.isEmpty))
+      return;
     final text = _input.text;
+    final images = List<ImageDraft>.of(_images);
     // 操作可以在页面离开后继续，不在异步间隙后访问 WidgetRef。
     final container = ProviderScope.containerOf(context, listen: false);
     var id = _conversationId;
@@ -76,6 +99,27 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       _sendError = null;
     });
     try {
+      final current =
+          id == null
+              ? DirectConversation(
+                id: 'pending-conversation',
+                name: character!.name,
+                characterId: character.id,
+                createdAt: DateTime.now(),
+                updatedAt: DateTime.now(),
+              )
+              : await container.read(chatProvider(id).future);
+      if (current == null) throw StateError('会话不存在');
+      final approval = await _approveImages(
+        container.read(chatImagesProvider),
+        withImageDraftMessage(
+          current,
+          text,
+          images.map((d) => d.attachment.id).toList(),
+        ),
+        drafts: images,
+      );
+      if (!approval.allowed) return;
       if (id == null) {
         final conversation = await container
             .read(conversationsProvider.notifier)
@@ -86,17 +130,104 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           widget.onConversationCreated?.call(id);
         }
       }
-      await container.read(chatProvider(id).notifier).sendAndReply(text);
+      await container
+          .read(chatProvider(id).notifier)
+          .sendAndReply(
+            text,
+            images: images,
+            approvedImageModelKey: approval.modelKey,
+          );
       if (!mounted) return;
       _input.clear();
-      setState(() => _selectedMessageId = null);
+      setState(() {
+        _images.clear();
+        _selectedMessageId = null;
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
       });
-    } catch (_) {
-      if (mounted) setState(() => _sendError = '发送失败，输入已保留，请重试');
+    } catch (error) {
+      if (mounted)
+        setState(
+          () =>
+              _sendError = switch (error) {
+                api.ApiException(:final message) => message,
+                UnknownImageCapability(:final message) => message,
+                FormatException(:final message) => message,
+                _ => '发送失败，输入已保留，请重试',
+              },
+        );
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _pickImages() async {
+    if (_pickingImages || _sending) return;
+    setState(() => _pickingImages = true);
+    try {
+      final images = await ref
+          .read(imageAttachmentPickerProvider)
+          .pick(AttachmentPurpose.messages, multiple: true);
+      if (!mounted) return;
+      if (_images.length + images.length > 8) {
+        throw const FormatException('每条消息最多选择 8 张图片');
+      }
+      setState(() {
+        _images.addAll(images);
+        _sendError = null;
+      });
+    } catch (error) {
+      if (mounted)
+        setState(
+          () =>
+              _sendError =
+                  error is FormatException ? error.message : '无法读取图片，请重新选择',
+        );
+    } finally {
+      if (mounted) setState(() => _pickingImages = false);
+    }
+  }
+
+  Future<({bool allowed, String? modelKey})> _approveImages(
+    ChatImages checker,
+    Conversation conversation, {
+    String? regenerateMessageId,
+    List<ImageDraft> drafts = const [],
+  }) async {
+    String? key;
+    while (true) {
+      try {
+        await checker.check(
+          conversation,
+          regenerateMessageId: regenerateMessageId,
+          approvedModelKey: key,
+          drafts: drafts,
+        );
+        return (allowed: true, modelKey: key);
+      } on UnknownImageCapability catch (unknown) {
+        if (!mounted) return (allowed: false, modelKey: null);
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder:
+              (context) => AlertDialog(
+                title: const Text('模型图像能力未知'),
+                content: Text(unknown.message),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('仍然发送'),
+                  ),
+                ],
+              ),
+        );
+        if (confirmed != true) return (allowed: false, modelKey: null);
+        key = unknown.modelKey;
+      }
     }
   }
 
@@ -125,19 +256,43 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  Future<void> _openLink(String href) async {
+    final uri = Uri.tryParse(href);
+    if (uri == null || !{'http', 'https', 'mailto'}.contains(uri.scheme)) {
+      _notice('不支持的链接');
+      return;
+    }
+    try {
+      if (!await launchUrl(uri)) _notice('无法打开链接');
+    } catch (_) {
+      _notice('无法打开链接');
+    }
+  }
+
   Future<void> _edit(Message message, bool hasFollowingMessages) async {
     final id = _conversationId;
     if (id == null) return;
     final notifier = ref.read(chatProvider(id).notifier);
+    final container = ProviderScope.containerOf(context, listen: false);
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder:
           (_) => MessageEditorDialog(
             content: message.content,
+            attachmentIds: message.activeVersion.attachmentIds,
+            allowImages: message.sender is UserSender,
             hasFollowingMessages: hasFollowingMessages,
-            onSave: (text) async {
-              await notifier.editMessage(message.id, text);
+            onSave: (text, ids, drafts) async {
+              if (drafts.isNotEmpty) {
+                final repository = await container.read(
+                  attachmentRepositoryProvider.future,
+                );
+                for (final draft in drafts) {
+                  await repository.save(draft);
+                }
+              }
+              await notifier.editMessage(message.id, text, attachmentIds: ids);
             },
           ),
     );
@@ -193,12 +348,35 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     );
   }
 
-  void _retryReply([String? messageId]) {
+  Future<void> _retryReply([String? messageId]) async {
     final id = _conversationId;
     if (id == null || _changingMessage || _sending) return;
-    ref
-        .read(chatProvider(id).notifier)
-        .generateReply(regenerateMessageId: messageId);
+    final container = ProviderScope.containerOf(context, listen: false);
+    setState(() => _changingMessage = true);
+    try {
+      final conversation = await container.read(chatProvider(id).future);
+      if (conversation == null) return;
+      final approval = await _approveImages(
+        container.read(chatImagesProvider),
+        conversation,
+        regenerateMessageId: messageId,
+      );
+      if (approval.allowed)
+        container
+            .read(chatProvider(id).notifier)
+            .generateReply(
+              regenerateMessageId: messageId,
+              approvedImageModelKey: approval.modelKey,
+            );
+    } catch (error) {
+      _notice(switch (error) {
+        api.ApiException(:final message) => message,
+        FormatException(:final message) => message,
+        _ => '无法准备图片，请重试',
+      });
+    } finally {
+      if (mounted) setState(() => _changingMessage = false);
+    }
   }
 
   Widget _empty(Character? character, {bool missing = false}) => Center(
@@ -325,8 +503,21 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               return MessageBubble(
                 key: ValueKey('message-${message.id}'),
                 message: message,
-                character:
-                    sender is CharacterSender ? byId[sender.characterId] : null,
+                presentation: MessagePresentation.resolve(
+                  sender: sender,
+                  character:
+                      sender is CharacterSender
+                          ? byId[sender.characterId]
+                          : null,
+                  localSender: widget.localSender,
+                  bodyStyle: widget.messageBodyStyle,
+                  showAvatar: widget.showMessageAvatars,
+                  showName: widget.showMessageNames,
+                  grouped:
+                      index > 0 &&
+                      sameMessageSender(messages[index - 1].sender, sender),
+                ),
+                onTapLink: _openLink,
                 selected: _selectedMessageId == message.id,
                 onSelect:
                     () => setState(
@@ -448,7 +639,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       ChatComposer(
                         controller: _input,
                         enabled: ready && !characters.hasError,
-                        busy: _sending || reply.running || _changingMessage,
+                        busy:
+                            _sending ||
+                            _pickingImages ||
+                            reply.running ||
+                            _changingMessage,
+                        images: _images,
+                        onAddImages: _pickImages,
+                        onRemoveImage:
+                            (index) => setState(() => _images.removeAt(index)),
                         error: _sendError,
                         onSend: () => _send(character),
                       ),

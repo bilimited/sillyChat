@@ -11,13 +11,14 @@ flutter run -t lib/silly-chat/main.dart
 默认入口 `lib/main.dart` 仍启动旧版。新版独立入口启动 `SillyChatApp`，沿用原型的柔和配色和抽屉导航；不会初始化旧版控制器或访问旧版资料库。
 
 - 普通聊天支持多行输入、按钮发送和 Ctrl/Cmd+Enter 发送，Enter 换行。选择角色/助手不立即建会话，首次发送才创建；用户消息等待落盘后清空输入并在后台自动生成回复。用户消息保存失败保留草稿；API 失败单独显示“重试回复”，不会重复发送用户消息。
-- 用户和完整角色使用气泡，助手使用无气泡正文。点击或长按消息显示下方浮动工具栏，可复制、编辑、删除、重新生成及切换版本；编辑和重新生成均保存为新版本，删除前确认。正文暂按普通文本展示，没有消息/工具栏动画；Markdown、附件留待后续。
+- 用户和完整角色默认使用气泡，助手默认使用无气泡正文。正文统一使用 Markdown，支持标题、列表、引用、链接、代码块、表格和文字选择；代码块与宽表格可横向滚动。点击消息显示独立浮动工具栏，长按或拖动正文选择文字；工具栏支持复制、编辑、删除、重新生成及切换版本，编辑和重新生成均保存为新版本，删除前确认。工具栏沿用旧版的局部叠放、底部停靠和 200ms 淡入淡出，与消息正文的同侧边界对齐，头像与名称不纳入锚定范围；选中时底部动画增加 24px 留白，正文不显示选中边框。消息底部超出视口时，工具栏向上吸附到视口底边，移动范围限制在所属消息容器内，不自动翻到消息上方；吸附时可覆盖正文，消息滚出视口后随之离开。聊天图片支持多选、缩略图和点击查看大图。
 - 侧边栏或聊天顶栏进入设置，管理 API 服务商、默认模型、快速模型和全局网络参数。配置与用途选择持久化；密钥由系统安全存储保存，不进入普通业务 JSON。
 - 侧边栏提供“新聊天”和“角色与助手”入口，通过胶囊按钮或左右滑动切换角色/助手历史。角色按 ID 仅显示最新会话；助手按 ID 分组，显示名称和头像，每组默认显示最新 5 条，可展开显示或收起。助手会话仅显示首条用户消息摘要作为标题，无用户消息时回退到会话名称。历史区域独立滚动，仅订阅摘要，不保活所有会话。群聊、世界书入口暂时禁用；两个内置预设从设置直接编辑。
 - `pages/home/home_page.dart` 负责侧边栏、选中会话、设置及角色管理导航；`ChatPage` 只接收会话/角色 ID 和导航回调，不导入设置或侧边栏页面。`ChatComposer`、`MessageBubble`、`MessageToolbar` 是仅接收数据/回调的展示组件，工具栏通过插槽传入气泡。
+- 消息方向、正文外观、头像/名称可见性由 `MessagePresentation` 派生，方向按发送者类型与稳定 ID 匹配当前展示身份；助手无气泡的默认外观与方向独立。`ChatPage.localSender` 可切换展示视角，不改变发送或 API 上下文规则；`messageBodyStyle`、`showMessageAvatars`、`showMessageNames` 为展示参数，暂不新增设置界面或持久化字段。同发送者连续消息省略头像和名称并保留头像列对齐。`MessageMarkdown` 统一正文渲染，`MessageToolbarAnchor` 独立处理浮层定位、命中和语义；`MessageBubble.child` 可替换普通布局，为后续旁白/摘要共用外壳预留入口，当前不实现特殊消息类型或其存储结构。
 - 输入草稿、消息选择和滚动状态保留在聊天 Widget 本地；切换聊天窗口会重置，未发送草稿暂不持久化。保存中的操作由 Notifier 保活，离开页面仍继续落盘，不回写已销毁页面。列表从末尾打开，发送成功后回到最新消息；读取失败明确提示并提供重试。
 - 角色与助手列表通过两个 Tab 分开，支持点击和左右滑动。列表、空状态、加载错误和逐文件错误均来自新版 Riverpod 状态；点击列表项编辑，点击聊天图标返回聊天主界面。
-- 新建按钮跟随当前 Tab 创建对应类型。助手编辑名称和提示词；完整角色额外编辑简介、添加/编辑/移除人物关系。头像使用类型占位图标，现有头像附件引用在保存时保留，图片导入/显示留待附件模块接入。
+- 新建按钮跟随当前 Tab 创建对应类型。助手编辑名称和提示词；完整角色额外编辑简介、添加/编辑/移除人物关系。两类角色均支持选择、缩放移动、裁剪和移除头像，圆形预览对应方形图片；保存前只修改本地草稿，保存后各处头像同步更新。缺失或损坏时显示类型占位图标，编辑页提示重新选择。
 - 保存等待 JSON 落盘后返回列表；保存失败保留当前输入并允许重试。返回时对未保存修改进行确认，放弃修改不改变原数据；不会因为打开编辑页就创建实体。
 - 编辑界面不提供角色类别转换或预设绑定。名称为必填字段，其余已实现字段可留空；人物关系选择其他已存在的角色/助手，缺失目标保留原引用并明确显示。
 - 布局支持窄屏滚动、键盘避让和桌面内容宽度约束，明暗主题跟随系统。
@@ -52,7 +53,7 @@ await ref.read(charactersProvider.notifier).save(character.copyWith(name: '改�
 final collection = await ref.read(charactersProvider.future);
 ```
 
-数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色、服务商和预设写入 `schemaVersion: 2`，会话写入版本 3，设置写入版本 4，世界书仍为版本 1；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
+数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色、服务商和预设写入 `schemaVersion: 2`，会话写入版本 4，设置写入版本 4，世界书仍为版本 1；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
 
 ## 预设
 
@@ -90,14 +91,26 @@ v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助�
 
 角色不含预设绑定，生成按角色类别使用对应的应用级内置预设。类型转换操作留待后续实现。
 
+## 图片附件与头像
+
+附件统一位于 `data/attachments/<用途>/`，用途为 `avatars`、`backgrounds`、`messages`；背景仅预留分类。每个附件使用 UUID，包含 `<id>.json`（schemaVersion 1）和按真实格式命名的 `<id>.jpg/png/webp/gif`。元数据保存用途、原文件名、MIME、字节数和 UTC 创建时间，不保存来源路径。头像仅供显示，不进入 AI 请求。
+
+`AttachmentRepository` 统一校验和访问图片，`AttachmentFileStore` 按用途/ID 排队。提交时先写图片 `.tmp` 并 flush、重命名，再使用公共 JSON 层提交元数据；元数据是附件提交标记。已有图片不可覆盖，使用相同草稿 ID 可重试。未知版本、格式损坏、分类不符、文件缺失或不完整均报错并保留原文件。这不是多文件事务；中断可能留下无引用图片，删除业务引用、替换头像或删除消息不会立即删除图片，本阶段不自动清理。
+
+图片通过现有文件选择器导入，按签名和实际解码检查 JPEG、PNG、WebP、GIF，每张最多 10 MiB、3200 万像素，每条消息最多 8 张。聊天保留原图；头像裁剪前转换为静态 PNG（GIF 使用首帧），最长边限制 2048，极小图片适当放大以保证裁剪坐标有效。裁剪界面支持圆形预览、缩放和平移，结果按方形图片保存，由头像组件圆形展示。
+
+输入框支持文字、纯图片和图文消息。选择的图片跟随本地草稿，切换会话或放弃编辑后释放；用户消息成功落盘后清空草稿。消息图片可点击缩放查看；编辑默认保留选中版本的图片，并可添加、移除，旧版本引用不变。纯图片的会话摘要为“[图片]”。
+
+发送、重试和重新生成按预设历史开关、选中完整版本及重生成前缀检查实际图片上下文。`supportsImages: false` 时阻止请求并保留发送草稿；未知时须确认，授权仅用于当前服务商地址和模型的一次发送或重试；已知支持时正常发送。发送前和生成开始时均检查，不静默删图。图片在请求构造时转换为内存中的 data URL，不写入会话 JSON；每次请求的不同图片总大小限制为 32 MiB，服务端仍可能有自身限制。缺失图片明确报错，不发送残缺请求。纯文本发送保留“先保存消息，再报告模型配置/生成错误”的既有行为。
+
 ## 聊天基础设施
 
 当前实现数据、状态、文本上下文转换、普通聊天 UI 和流式自动回复。
 
-- `models/message.dart`：不可变的 `Message` 包含 UUID、发送者、UTC 创建时间、版本列表和 `activeVersionId`。`MessageVersion` 包含独立 UUID、正文、UTC 创建时间和 `complete/incomplete` 状态。正文从选中版本派生，不重复保存。版本不能为空，ID 不能重复，选中版本必须存在。
+- `models/message.dart`：不可变的 `Message` 包含 UUID、发送者、UTC 创建时间、版本列表和 `activeVersionId`。`MessageVersion` 包含独立 UUID、正文、UTC 创建时间、`complete/incomplete` 状态和有序的 `attachmentIds`。正文从选中版本派生，不重复保存。版本不能为空，ID 不能重复，选中版本必须存在。
 - `MessageSender` 分为 `UserSender(userId)` 与 `CharacterSender(characterId)`。当前本地用户使用保留 ID `user:self`；角色/助手通过 ID 引用，不保存角色副本、界面样式或 API `ChatRole`。
 - sealed `Conversation` 共用 ID、名称、UTC 创建/修改时间及有序消息列表；`DirectConversation` 绑定一个角色，`GroupConversation` 保存无重复的成员 ID 列表。集合不可修改；空群聊或只剩一个成员仍是群聊，移除成员保留历史消息。
-- 会话及其消息/版本整体保存在 `conversations/<id>.json`。v2 的旧版本正文按完整消息读取，下次保存写为 v3；v1 骨架缺少模式和角色绑定，明确报错并保留原文件，等待显式迁移；未知版本或损坏实体分别报告。
+- 会话及其消息/版本整体保存在 `conversations/<id>.json`。v2 的旧版本正文按完整消息读取，v2/v3 明确补齐空附件列表，下次保存写为 v4；v1 骨架缺少模式和角色绑定，明确报错并保留原文件，等待显式迁移；未知版本或损坏实体分别报告。
 - `conversationsProvider` 提供 `ConversationCatalog`：派生摘要、逐文件错误，以及单独的 `indexError`。摘要包含 ID、名称、模式、角色 ID、修改时间、消息数量，以及最多 160 个 Unicode 码点的末条正文和首条用户消息预览，按修改时间倒序排列。
 - 摘要索引独立保存在临时缓存目录 `SillyChatNext/cache/indexes/conversations.json`，`schemaVersion: 1`，包含摘要、逐文件错误、源文件元数据指纹和 `dirty` 标记；不包含正文、消息版本或设备绝对路径。会话仍使用 UUID，位置仍为 `data/conversations/<id>.json`，不需要迁移用户数据。
 - 首次建立 Repository 时读取摘要索引并核对文件清单、大小及修改/变更时间；索引有效时不读取正文，进入会话才读取其文件。缺失或中断的索引自动重建；损坏/未知版本缓存重建后同时报告异常，不覆盖会话正文。元数据检查用于发现通常的外部变更，不保证识别刻意保留全部元数据的修改；运行期间外部修改通过显式刷新/修复重建。
@@ -107,13 +120,13 @@ v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助�
 
 通过列表 Notifier 的 `createDirect(name, characterId: ...)` / `createGroup(name, memberCharacterIds: ...)` 创建会话，内部委托给对应的 `ChatNotifier.create`；`delete(id)` 同样委托给对应会话。新建、成员调整和添加角色回复会校验角色存在；读取历史保留缺失引用。
 
-`ChatNotifier` 提供 `rename`、`setMembers`（仅群聊）、`send`、`addCharacterMessage`、`editMessage`、`selectVersion`、`deleteMessage`、`delete`、`reload`。名称和新增/编辑正文不接受空白。修改统一排队，基于最新状态构造快照，正文和摘要同步后发布状态，正常更新不使列表失效；正文保存失败抛出且保留上一次成功状态，可重试。索引提交失败通过 `ConversationCatalog.indexError` 单独报告，已保存正文仍发布；只重试摘要修复，避免重复消息或版本。不提供任意整份 `save`，避免旧快照覆盖新消息。
+`ChatNotifier` 提供 `rename`、`setMembers`（仅群聊）、`send`、`addCharacterMessage`、`editMessage`、`selectVersion`、`deleteMessage`、`delete`、`reload`。名称不接受空白；新增/编辑消息至少包含非空白正文或一张图片。修改统一排队，基于最新状态构造快照，正文和摘要同步后发布状态，正常更新不使列表失效；正文保存失败抛出且保留上一次成功状态，可重试。索引提交失败通过 `ConversationCatalog.indexError` 单独报告，已保存正文仍发布；只重试摘要修复，避免重复消息或版本。不提供任意整份 `save`，避免旧快照覆盖新消息。
 
 `send(text)` 返回 `(message, replyCharacterId)`：普通聊天返回绑定角色 ID，群聊返回 null，仅保存用户消息。`addCharacterMessage` 手动提交完整回复；`editMessage` 为编辑新增并选中完整版本。切换版本不修改消息身份、发送者、位置、创建时间和后续消息；UI 提示后续回答不会自动重算。
 
 页面应订阅 `ref.watch(chatProvider(id))`，通过 `.notifier` 执行操作。空闲且无订阅的会话会自动释放，未订阅时每次操作重新 `ref.read`。排队操作和生成任务临时保活，离开页面仍完成请求与保存，终态后释放。关闭整个应用会取消活动请求；不承诺操作系统后台保活，也不会在进程重启后自动续跑请求。持久化检查点会显示为未完成回复，用户可重新生成。
 
-`sendAndReply(text)` 是页面发送入口：先调用 `send` 保存用户消息，然后启动 `generateReply()`；前者成功即返回，生成失败写入 `chatReplyProvider(id)`，不会伪装成用户消息发送失败。`generateReply(regenerateMessageId: ...)` 使用目标消息之前的上下文，在原位置新增并选中一个版本，不覆盖原文或改动后续消息。最后一条用户消息也有重试入口，方便重开失败且未收到正文的会话。群聊生成尚未开放。
+`sendAndReply(text, images: ...)` 是页面发送入口：先检查实际图片上下文并提交附件与用户消息，然后启动 `generateReply()`；前者成功即返回，生成失败写入 `chatReplyProvider(id)`，不会伪装成用户消息发送失败。`generateReply(regenerateMessageId: ...)` 使用目标消息之前的上下文，在原位置新增并选中一个版本，不覆盖原文或改动后续消息。最后一条用户消息也有重试入口，方便重开失败且未收到正文的会话。群聊生成尚未开放。
 
 桥接逻辑集中在 `ChatNotifier.generateReply`：读取角色和应用级 `ConnectionManager` → `buildChatContext` 构造请求快照 → 立即订阅 API 事件 → 更新正文 → 保存版本。临时状态 `chatReplyProvider(id)` 只由此 Notifier 写入。生成期间拒绝同一会话的消息修改和第二个请求，不同会话可独立生成；停止调用 `stopReply()`，页面切换不取消请求。
 
@@ -135,13 +148,13 @@ await ref.read(chatProvider(conversation.id).notifier)
     .selectVersion(sent.message.id, sent.message.activeVersionId);
 ```
 
-`notifiers/chat_context.dart` 的纯函数 `buildChatContext` 接收会话、角色映射和预设快照，返回 `api.ChatMessage` 列表。普通聊天默认使用绑定角色；群聊必须指定回复成员。目标角色历史映射为 assistant，其余发送者映射为 user；群聊历史附加名称和稳定 ID，并用单独的 system 消息明确要求只扮演目标角色。同名成员通过 ID 区分，缺失历史发送者使用占位，缺失目标或非成员目标报错。`regenerateMessageId` 自动使用原消息角色，且只截取目标消息之前的历史；只能重生成角色/助手消息。预设按顺序展开条目和选中完整版本正文，未接入世界书、附件、推理回传或工具历史。
+`notifiers/chat_context.dart` 的纯函数 `buildChatContext` 接收会话、角色映射和预设快照，返回 `api.ChatMessage` 列表。普通聊天默认使用绑定角色；群聊必须指定回复成员。目标角色历史映射为 assistant，其余发送者映射为 user；群聊历史附加名称和稳定 ID，并用单独的 system 消息明确要求只扮演目标角色。同名成员通过 ID 区分，缺失历史发送者使用占位，缺失目标或非成员目标报错。`regenerateMessageId` 自动使用原消息角色，且只截取目标消息之前的历史；只能重生成角色/助手消息。预设按顺序展开条目和选中完整版本的正文、图片引用；预览显示图片 ID 占位，生成通过 `chat_images.dart` 读取实际图片后转换成 API 内容块。尚未接入世界书、推理回传或工具历史。
 
-`widgets/message_presentation.dart` 派生 `bubble/document/unavailable` 布局：用户和完整角色为气泡，助手为无气泡正文，缺失引用不替换为默认助手。`isLocalMessage` 独立判断本地用户身份，供 UI 决定左右位置；无气泡布局仍可支持 Markdown。
+`widgets/message_presentation.dart` 通过 `MessagePresentation.resolve` 独立派生 `MessageSide` 与 `MessageBodyStyle`：用户和完整角色默认为气泡，助手默认为无气泡正文；缺失或错配的角色引用显示占位身份。`sameMessageSender` 同时比较身份类型与稳定 ID，匹配当前展示身份后决定左右位置，切换正文外观不改变方向。以上展示信息不写入消息 JSON。
 
 公共文件层对同一文件的读写和删除排队，先写 `.tmp` 并 flush，再保留 `.bak` 后提交；正式文件缺失时从 `.bak` 恢复。备份仅保留上一版，不属于实体或未来分享导出的内容；这不是多文件事务，也不保证断电时文件系统元数据持久性。当前以单应用实例写入为前提，Windows 文件恢复行为有回归测试，Android 设备验证待后续接入。
 
-导入/导出、旧数据迁移、附件、聊天 Markdown、世界书上下文、推理回传、工具执行及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
+导入/导出、旧数据迁移、背景设置、通用文档附件、世界书上下文、推理回传、工具执行及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
 
 验证：`flutter analyze lib/silly-chat test/silly_chat`、`flutter test --no-pub test/silly_chat`。
 

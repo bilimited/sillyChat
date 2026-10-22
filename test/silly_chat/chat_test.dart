@@ -155,26 +155,41 @@ void main() {
   test(
     'layout follows character kind and local identity, including missing refs',
     () {
+      MessagePresentation display(
+        MessageSender sender, [
+        Character? character,
+      ]) => MessagePresentation.resolve(sender: sender, character: character);
       expect(
-        messageLayout(const CharacterSender('a'), _characters['a']),
-        MessageLayout.document,
+        display(const CharacterSender('a'), _characters['a']).bodyStyle,
+        MessageBodyStyle.plain,
       );
       expect(
-        messageLayout(const CharacterSender('b'), _characters['b']),
-        MessageLayout.bubble,
+        display(const CharacterSender('b'), _characters['b']).bodyStyle,
+        MessageBodyStyle.bubble,
       );
+      expect(display(const CharacterSender('a')).name, '角色已删除');
+      final missing = display(const CharacterSender('a'), _characters['b']);
+      expect(missing.name, '角色已删除');
+      expect(missing.character, isNull);
+      expect(missing.bodyStyle, MessageBodyStyle.bubble);
+      expect(display(const UserSender()).side, MessageSide.outgoing);
       expect(
-        messageLayout(const CharacterSender('a'), null),
-        MessageLayout.unavailable,
+        display(const UserSender('other-user')).side,
+        MessageSide.incoming,
       );
+      expect(display(const CharacterSender('b')).side, MessageSide.incoming);
+      final roleAsUser = MessagePresentation.resolve(
+        sender: const CharacterSender('b'),
+        character: _characters['b'],
+        localSender: const CharacterSender('b'),
+        bodyStyle: MessageBodyStyle.plain,
+      );
+      expect(roleAsUser.side, MessageSide.outgoing);
+      expect(roleAsUser.bodyStyle, MessageBodyStyle.plain);
       expect(
-        messageLayout(const CharacterSender('a'), _characters['b']),
-        MessageLayout.unavailable,
+        sameMessageSender(const CharacterSender('b'), const UserSender('b')),
+        isFalse,
       );
-      expect(messageLayout(const UserSender(), null), MessageLayout.bubble);
-      expect(isLocalMessage(const UserSender()), isTrue);
-      expect(isLocalMessage(const UserSender('other-user')), isFalse);
-      expect(isLocalMessage(const CharacterSender('b')), isFalse);
     },
   );
 

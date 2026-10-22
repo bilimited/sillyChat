@@ -1,23 +1,36 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class MessageEditorDialog extends StatefulWidget {
+import '../../models/attachment.dart';
+import '../../widgets/image_attachment_picker.dart';
+import '../../widgets/image_attachments.dart';
+
+class MessageEditorDialog extends ConsumerStatefulWidget {
   const MessageEditorDialog({
     super.key,
     required this.content,
     required this.onSave,
     this.hasFollowingMessages = false,
+    this.attachmentIds = const [],
+    this.allowImages = true,
   });
 
   final String content;
-  final Future<void> Function(String) onSave;
+  final Future<void> Function(String, List<String>, List<ImageDraft>) onSave;
+  final List<String> attachmentIds;
+  final bool allowImages;
   final bool hasFollowingMessages;
 
   @override
-  State<MessageEditorDialog> createState() => _MessageEditorDialogState();
+  ConsumerState<MessageEditorDialog> createState() =>
+      _MessageEditorDialogState();
 }
 
-class _MessageEditorDialogState extends State<MessageEditorDialog> {
+class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
   late final _controller = TextEditingController(text: widget.content);
+  late final _ids = List<String>.of(widget.attachmentIds);
+  final _drafts = <ImageDraft>[];
+  bool _picking = false;
   bool _saving = false;
   String? _error;
 
@@ -28,8 +41,8 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
-    if (_controller.text.trim().isEmpty) {
+    if (_saving || _picking) return;
+    if (_controller.text.trim().isEmpty && _ids.isEmpty && _drafts.isEmpty) {
       setState(() => _error = '请输入消息内容');
       return;
     }
@@ -38,7 +51,10 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
       _error = null;
     });
     try {
-      await widget.onSave(_controller.text);
+      await widget.onSave(_controller.text, [
+        ..._ids,
+        ..._drafts.map((d) => d.attachment.id),
+      ], List.of(_drafts));
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted)
@@ -49,9 +65,35 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
     }
   }
 
+  Future<void> _pick() async {
+    setState(() => _picking = true);
+    try {
+      final drafts = await ref
+          .read(imageAttachmentPickerProvider)
+          .pick(AttachmentPurpose.messages, multiple: true);
+      if (!mounted) return;
+      if (_ids.length + _drafts.length + drafts.length > 8) {
+        throw const FormatException('每条消息最多选择 8 张图片');
+      }
+      setState(() {
+        _drafts.addAll(drafts);
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted)
+        setState(
+          () =>
+              _error =
+                  error is FormatException ? error.message : '无法读取图片，请重新选择',
+        );
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
+    canPop: !_saving && !_picking,
     child: AlertDialog(
       title: const Text('编辑消息'),
       content: SizedBox(
@@ -73,6 +115,26 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
                 ),
               ),
               const SizedBox(height: 12),
+              ImageAttachments(
+                ids: _ids,
+                drafts: _drafts,
+                onRemove:
+                    _saving || _picking
+                        ? null
+                        : (index) => setState(() {
+                          if (index < _ids.length) {
+                            _ids.removeAt(index);
+                          } else {
+                            _drafts.removeAt(index - _ids.length);
+                          }
+                        }),
+              ),
+              if (widget.allowImages)
+                TextButton.icon(
+                  onPressed: _saving || _picking ? null : _pick,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: Text(_picking ? '正在读取…' : '添加图片'),
+                ),
               Text(
                 widget.hasFollowingMessages
                     ? '保存为新版本，原文保留。后续回复不会自动重新生成。'
@@ -85,12 +147,13 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          onPressed:
+              _saving || _picking ? null : () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
         FilledButton(
           key: const ValueKey('save-message-edit'),
-          onPressed: _saving ? null : _save,
+          onPressed: _saving || _picking ? null : _save,
           child: Text(_saving ? '保存中…' : '保存'),
         ),
       ],

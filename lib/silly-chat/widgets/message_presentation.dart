@@ -1,21 +1,74 @@
 import '../models/character.dart';
 import '../models/message.dart';
 
-enum MessageLayout { bubble, document, unavailable }
+enum MessageSide { incoming, outgoing }
 
-/// 只派生布局，不持久化样式；角色解析失败不冒充默认助手。
-MessageLayout messageLayout(MessageSender sender, Character? character) =>
-    switch (sender) {
-      UserSender() => MessageLayout.bubble,
-      CharacterSender(:final characterId) =>
-        character?.id != characterId
-            ? MessageLayout.unavailable
-            : switch (character) {
-              AssistantCharacter() => MessageLayout.document,
-              RoleplayCharacter() => MessageLayout.bubble,
-              null => MessageLayout.unavailable,
-            },
-    };
+enum MessageBodyStyle { bubble, plain }
 
-bool isLocalMessage(MessageSender sender) =>
-    sender is UserSender && sender.userId == UserSender.selfId;
+/// 展示身份与外观均为派生数据，不写入消息，也不依赖 API 的 ChatRole。
+class MessagePresentation {
+  const MessagePresentation({
+    required this.name,
+    required this.side,
+    required this.bodyStyle,
+    this.character,
+    this.showAvatar = true,
+    this.showName = true,
+    this.grouped = false,
+  });
+
+  factory MessagePresentation.resolve({
+    required MessageSender sender,
+    Character? character,
+    MessageSender localSender = const UserSender(),
+    MessageBodyStyle? bodyStyle,
+    bool showAvatar = true,
+    bool showName = true,
+    bool grouped = false,
+  }) {
+    // 缺失或错配的引用不能冒充另一个角色。
+    final resolved =
+        sender is CharacterSender && character?.id == sender.characterId
+            ? character
+            : null;
+    return MessagePresentation(
+      name: switch (sender) {
+        UserSender(:final userId) =>
+          userId == UserSender.selfId ? '我' : '用户 $userId',
+        CharacterSender() => resolved?.name ?? '角色已删除',
+      },
+      character: resolved,
+      side:
+          sameMessageSender(sender, localSender)
+              ? MessageSide.outgoing
+              : MessageSide.incoming,
+      bodyStyle:
+          bodyStyle ??
+          (resolved is AssistantCharacter
+              ? MessageBodyStyle.plain
+              : MessageBodyStyle.bubble),
+      showAvatar: showAvatar,
+      showName: showName,
+      grouped: grouped,
+    );
+  }
+
+  final String name;
+  final Character? character;
+  final MessageSide side;
+  final MessageBodyStyle bodyStyle;
+  final bool showAvatar;
+  final bool showName;
+
+  /// 连续消息省略身份展示，但保留头像列；全局隐藏头像则释放该列。
+  final bool grouped;
+}
+
+bool sameMessageSender(
+  MessageSender first,
+  MessageSender second,
+) => switch (first) {
+  UserSender(:final userId) => second is UserSender && userId == second.userId,
+  CharacterSender(:final characterId) =>
+    second is CharacterSender && characterId == second.characterId,
+};

@@ -40,12 +40,21 @@ final class MessageVersion {
     required this.content,
     required DateTime createdAt,
     this.state = MessageVersionState.complete,
-  }) : createdAt = createdAt.toUtc() {
+    Iterable<String> attachmentIds = const [],
+  }) : createdAt = createdAt.toUtc(),
+       attachmentIds = List.unmodifiable(attachmentIds) {
     if (id.trim().isEmpty) throw const FormatException('消息版本 ID 不能为空');
+    if (this.attachmentIds.toSet().length != this.attachmentIds.length ||
+        this.attachmentIds.any(
+          (id) => !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id),
+        )) {
+      throw const FormatException('图片附件 ID 必须合法且唯一');
+    }
   }
 
   final String id;
   final String content;
+  final List<String> attachmentIds;
   final DateTime createdAt;
 
   /// 生成中的检查点和中断输出不作为完整的助手历史发送。
@@ -54,6 +63,7 @@ final class MessageVersion {
   factory MessageVersion.fromJson(Map<String, dynamic> json) => MessageVersion(
     id: json['id'] as String,
     content: json['content'] as String,
+    attachmentIds: (json['attachmentIds'] as List? ?? const []).cast<String>(),
     createdAt: DateTime.parse(json['createdAt'] as String),
     state: MessageVersionState.values.byName(
       json['state'] as String? ?? 'complete',
@@ -63,6 +73,7 @@ final class MessageVersion {
   Map<String, dynamic> toJson() => {
     'id': id,
     'content': content,
+    'attachmentIds': attachmentIds,
     'createdAt': createdAt.toIso8601String(),
     'state': state.name,
   };

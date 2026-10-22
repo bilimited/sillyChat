@@ -1,4 +1,11 @@
 import 'dart:async';
+import 'attachment_test_support.dart';
+import 'package:crop_your_image/crop_your_image.dart';
+import 'package:flutter_example/silly-chat/models/attachment.dart';
+import 'package:flutter_example/silly-chat/repositories/attachment_repository.dart';
+import 'package:flutter_example/silly-chat/widgets/image_attachment_picker.dart';
+import 'package:flutter_example/silly-chat/widgets/image_attachments.dart';
+import 'package:flutter_example/silly-chat/pages/character/character_editor_page.dart';
 import 'dart:io';
 import 'package:flutter_example/silly-chat/models/app_settings.dart';
 import 'package:flutter_example/silly-chat/notifiers/settings_notifier.dart';
@@ -71,10 +78,12 @@ void main() {
   late _IndexStore indexStore;
   late ConnectionManager connections;
   late FakeAdapter adapter;
+  late TestImagePicker imagePicker;
   final character = RoleplayCharacter(id: 'role', name: '月白', prompt: '温和的旅人');
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('silly-chat-page-');
+    imagePicker = TestImagePicker([]);
     final store = JsonFileStore(directory);
     indexStore = _IndexStore(Directory('${directory.path}/cache'));
     repository = _TestConversationRepository(store, cacheStore: indexStore);
@@ -92,6 +101,7 @@ void main() {
     ).save(const AssistantCharacter(id: 'assistant', name: '写作助手'));
     container = ProviderContainer(
       overrides: [
+        imageAttachmentPickerProvider.overrideWithValue(imagePicker),
         dataDirectoryProvider.overrideWith((ref) async => directory),
         cacheDirectoryProvider.overrideWith(
           (ref) async => Directory('${directory.path}/cache'),
@@ -177,6 +187,198 @@ void main() {
   Finder send() => find.byKey(const ValueKey('send-message'));
 
   testWidgets(
+    'unsupported image model preserves draft without creating a conversation',
+    (tester) async {
+      imagePicker.images.add((await tester.runAsync(testImage))!);
+      await tester.runAsync(() async {
+        await container
+            .read(providersProvider.notifier)
+            .setKey('builtin_deepseek', 'key');
+        await container
+            .read(settingsProvider.notifier)
+            .setModel(
+              ModelPurpose.chat,
+              ModelRef(
+                providerId: 'builtin_deepseek',
+                modelId: 'deepseek-v4-pro',
+              ),
+            );
+      });
+      await launch(tester);
+      await tester.enterText(input(), '请看图片');
+      await tester.tap(find.byKey(const ValueKey('add-chat-images')));
+      await tester.pumpAndSettle();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () => find.textContaining('不支持图像输入').evaluate().isNotEmpty,
+      );
+      expect(container.read(conversationsProvider).requireValue.items, isEmpty);
+      expect(tester.widget<TextField>(input()).controller!.text, '请看图片');
+      expect(find.byTooltip('移除图片 1'), findsOneWidget);
+      expect(adapter.requests, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'unknown capability cancel keeps pure-image draft; confirmed send persists and clears it',
+    (tester) async {
+      imagePicker.images.add((await tester.runAsync(testImage))!);
+      await tester.runAsync(() async {
+        await container
+            .read(providersProvider.notifier)
+            .setKey('builtin_deepseek', 'key');
+        await container
+            .read(settingsProvider.notifier)
+            .setModel(
+              ModelPurpose.chat,
+              ModelRef(
+                providerId: 'builtin_deepseek',
+                modelId: 'unknown-model',
+              ),
+            );
+      });
+      await launch(tester);
+      await tester.tap(find.byKey(const ValueKey('add-chat-images')));
+      await tester.pumpAndSettle();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () => find.text('模型图像能力未知').evaluate().isNotEmpty,
+        settle: false,
+      );
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(container.read(conversationsProvider).requireValue.items, isEmpty);
+      expect(find.byTooltip('移除图片 1'), findsOneWidget);
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () => find.text('仍然发送').evaluate().isNotEmpty,
+        settle: false,
+      );
+      await tester.tap(find.text('仍然发送'));
+      await waitFor(tester, () => adapter.requests.isNotEmpty, settle: false);
+      final id =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      await waitFor(
+        tester,
+        () => !container.read(chatReplyProvider(id)).running,
+      );
+      final saved = await tester.runAsync(() => repository.get(id));
+      expect(saved!.messages.first.activeVersion.attachmentIds, [
+        imagePicker.images.single.attachment.id,
+      ]);
+      expect(find.byTooltip('移除图片 1'), findsNothing);
+      expect(find.byType(ImageAttachments), findsWidgets);
+      expect(tester.widget<IconButton>(send()).onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'avatar selection crops, saves and removes an avatar without deleting the old image',
+    (tester) async {
+      imagePicker.images.add(
+        (await tester.runAsync(() => testImage(AttachmentPurpose.avatars)))!,
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Builder(
+              builder:
+                  (context) => Scaffold(
+                    body: TextButton(
+                      onPressed:
+                          () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder:
+                                  (_) => CharacterEditorPage(
+                                    kind: CharacterKind.roleplay,
+                                    character: container
+                                        .read(charactersProvider)
+                                        .requireValue
+                                        .items
+                                        .firstWhere((c) => c.id == 'role'),
+                                  ),
+                            ),
+                          ),
+                      child: const Text('编辑头像'),
+                    ),
+                  ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('编辑头像'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('pick-avatar')));
+      await waitFor(tester, () => find.byType(Crop).evaluate().isNotEmpty);
+      await waitFor(
+        tester,
+        () =>
+            tester
+                .widget<TextButton>(find.widgetWithText(TextButton, '完成'))
+                .onPressed !=
+            null,
+      );
+      await tester.tap(find.text('完成'));
+      await waitFor(
+        tester,
+        () => find.byType(Crop).evaluate().isEmpty,
+        settle: false,
+      );
+      await waitFor(tester, () => find.text('移除头像').evaluate().isNotEmpty);
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .firstWhere((c) => c.id == 'role')
+            .avatarId,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('save-character')));
+      await waitFor(
+        tester,
+        () => find.byType(CharacterEditorPage).evaluate().isEmpty,
+      );
+      final saved = container
+          .read(charactersProvider)
+          .requireValue
+          .items
+          .firstWhere((c) => c.id == 'role');
+      expect(saved.avatarId, isNotNull);
+      final file =
+          (await tester.runAsync(
+            () async => (await container.read(
+              attachmentRepositoryProvider.future,
+            )).file(AttachmentPurpose.avatars, saved.avatarId!),
+          ))!;
+      expect(await tester.runAsync(file.exists), isTrue);
+      await tester.tap(find.text('编辑头像'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除头像'));
+      await tester.tap(find.byKey(const ValueKey('save-character')));
+      await waitFor(
+        tester,
+        () => find.byType(CharacterEditorPage).evaluate().isEmpty,
+      );
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .firstWhere((c) => c.id == 'role')
+            .avatarId,
+        isNull,
+      );
+      expect(await tester.runAsync(file.exists), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'saved settings drive automatic reply, retry, regeneration and stop through the UI',
     (tester) async {
       final conversation = await seed(tester);
@@ -224,8 +426,8 @@ void main() {
       final reply =
           container.read(chatProvider(conversation.id)).value!.messages.last;
       await tester.tap(find.byKey(ValueKey('message-content-${reply.id}')));
-      await tester.pump();
-      await tester.tap(find.byTooltip('重新生成回复'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('重新生成回复').hitTestable());
       await waitFor(tester, () => adapter.requests.length == 3, settle: false);
       source.add(wire(sse(deepChunk(text: '停止前的部分回复'))));
       await waitFor(
@@ -370,10 +572,10 @@ void main() {
                 .send('原始消息'),
           ))!.message;
       await launch(tester, id: conversation.id);
-      expect(find.byType(MessageToolbar), findsNothing);
+      expect(find.byType(MessageToolbar).hitTestable(), findsNothing);
       await tester.tap(find.byKey(ValueKey('message-content-${message.id}')));
-      await tester.pump();
-      expect(find.byType(MessageToolbar), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byType(MessageToolbar).hitTestable(), findsOneWidget);
       String? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -389,10 +591,10 @@ void main() {
           null,
         ),
       );
-      await tester.tap(find.byTooltip('复制消息'));
+      await tester.tap(find.byTooltip('复制消息').hitTestable());
       await tester.pump();
       expect(copied, '原始消息');
-      await tester.tap(find.byTooltip('编辑消息'));
+      await tester.tap(find.byTooltip('编辑消息').hitTestable());
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('edit-message-input')),
@@ -413,19 +615,19 @@ void main() {
             find.byKey(const ValueKey('edit-message-input')).evaluate().isEmpty,
       );
       expect(find.text('2/2'), findsOneWidget);
-      await tester.tap(find.byTooltip('上一个版本'));
+      await tester.tap(find.byTooltip('上一个版本').hitTestable());
       await waitFor(tester, () => find.text('1/2').evaluate().isNotEmpty);
       expect(find.text('原始消息'), findsOneWidget);
       final saved =
           (await tester.runAsync(() => repository.get(conversation.id)))!;
       expect(saved.messages.single.versions, hasLength(2));
       expect(saved.messages.single.id, message.id);
-      await tester.tap(find.byTooltip('删除消息'));
+      await tester.tap(find.byTooltip('删除消息').hitTestable());
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(find.text('原始消息'), findsOneWidget);
-      await tester.tap(find.byTooltip('删除消息'));
+      await tester.tap(find.byTooltip('删除消息').hitTestable());
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '删除'));
       await waitFor(
@@ -502,11 +704,16 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await launch(tester, id: conversation.id);
       await tester.tap(find.text('第二个版本的助手回复'));
-      await tester.pump();
-      expect(find.byType(MessageToolbar), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byType(MessageToolbar).hitTestable(), findsOneWidget);
       await tester.tap(input());
       tester.view.viewInsets = const FakeViewPadding(bottom: 280);
       await tester.pumpAndSettle();
+      expect(find.byTooltip('复制消息').hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomRight(find.byType(MessageToolbar).hitTestable()).dy,
+        lessThan(tester.getTopLeft(find.byType(ChatComposer)).dy),
+      );
       await tester.enterText(input(), '键盘弹出时输入\n第二行');
       expect(tester.getBottomRight(send()).dy, lessThanOrEqualTo(288));
       expect(tester.takeException(), isNull);

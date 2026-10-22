@@ -41,6 +41,7 @@ List<api.ChatMessage> buildChatContext({
   String? regenerateMessageId,
   Preset? preset,
   DateTime? now,
+  api.ChatPart Function(String id)? imageForId,
 }) {
   var history = conversation.messages;
   String? targetId = replyCharacterId;
@@ -77,17 +78,26 @@ List<api.ChatMessage> buildChatContext({
   final historyMessages = [
     for (final message in history)
       if (message.activeVersion.state == MessageVersionState.complete)
-        api.ChatMessage.text(
-          message.sender is CharacterSender &&
-                  (message.sender as CharacterSender).characterId == targetId
-              ? api.ChatRole.assistant
-              : api.ChatRole.user,
-          group
-              ? '[${nameOf(message.sender)} | ${switch (message.sender) {
-                UserSender(:final userId) => userId,
-                CharacterSender(:final characterId) => characterId,
-              }}]\n${message.content}'
-              : message.content,
+        api.ChatMessage(
+          role:
+              message.sender is CharacterSender &&
+                      (message.sender as CharacterSender).characterId ==
+                          targetId
+                  ? api.ChatRole.assistant
+                  : api.ChatRole.user,
+          parts: [
+            if (message.content.isNotEmpty)
+              api.TextPart(
+                group
+                    ? '[${nameOf(message.sender)} | ${switch (message.sender) {
+                      UserSender(:final userId) => userId,
+                      CharacterSender(:final characterId) => characterId,
+                    }}]\n${message.content}'
+                    : message.content,
+              ),
+            for (final id in message.activeVersion.attachmentIds)
+              imageForId?.call(id) ?? api.TextPart('[图片：$id]'),
+          ],
         ),
   ];
   final time = (now ?? DateTime.now()).toLocal();
