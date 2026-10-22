@@ -1,0 +1,162 @@
+import 'character.dart';
+import 'named_entity.dart';
+
+enum PromptRole { system, user, assistant }
+
+sealed class PromptEntry {
+  const PromptEntry({
+    required this.id,
+    required this.name,
+    this.enabled = true,
+  });
+  final String id;
+  final String name;
+  final bool enabled;
+
+  factory PromptEntry.fromJson(Map<String, dynamic> json) =>
+      switch (json['type']) {
+        'text' => TextPromptEntry(
+          id: json['id'] as String,
+          name: json['name'] as String,
+          enabled: json['enabled'] as bool,
+          role: PromptRole.values.byName(json['role'] as String),
+          content: json['content'] as String,
+        ),
+        'history' => HistoryPromptEntry(
+          id: json['id'] as String,
+          name: json['name'] as String,
+          enabled: json['enabled'] as bool,
+        ),
+        _ => throw FormatException('未知提示词条目类型: ${json['type']}'),
+      };
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'enabled': enabled};
+  PromptEntry copyWith({String? id, String? name, bool? enabled});
+}
+
+final class TextPromptEntry extends PromptEntry {
+  const TextPromptEntry({
+    required super.id,
+    required super.name,
+    super.enabled,
+    this.role = PromptRole.system,
+    this.content = '',
+  });
+  final PromptRole role;
+  final String content;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    ...super.toJson(),
+    'type': 'text',
+    'role': role.name,
+    'content': content,
+  };
+
+  @override
+  TextPromptEntry copyWith({
+    String? id,
+    String? name,
+    bool? enabled,
+    PromptRole? role,
+    String? content,
+  }) => TextPromptEntry(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    enabled: enabled ?? this.enabled,
+    role: role ?? this.role,
+    content: content ?? this.content,
+  );
+}
+
+final class HistoryPromptEntry extends PromptEntry {
+  const HistoryPromptEntry({
+    required super.id,
+    required super.name,
+    super.enabled,
+  });
+
+  @override
+  Map<String, dynamic> toJson() => {...super.toJson(), 'type': 'history'};
+
+  @override
+  HistoryPromptEntry copyWith({String? id, String? name, bool? enabled}) =>
+      HistoryPromptEntry(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        enabled: enabled ?? this.enabled,
+      );
+}
+
+class Preset extends NamedEntity {
+  Preset({
+    required super.id,
+    required super.name,
+    Iterable<PromptEntry> entries = const [],
+  }) : entries = List.unmodifiable(entries) {
+    if (id.trim().isEmpty || name.trim().isEmpty) {
+      throw const FormatException('预设 ID 和名称不能为空');
+    }
+    if (this.entries.any((e) => e.id.trim().isEmpty || e.name.trim().isEmpty) ||
+        this.entries.map((e) => e.id).toSet().length != this.entries.length) {
+      throw const FormatException('条目 ID 必须唯一，ID 和名称不能为空');
+    }
+    if (this.entries.whereType<HistoryPromptEntry>().length > 1) {
+      throw const FormatException('每个预设最多包含一个聊天历史条目');
+    }
+  }
+  final List<PromptEntry> entries;
+
+  factory Preset.fromJson(Map<String, dynamic> json) => Preset(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    entries: (json['entries'] as List).map(
+      (entry) => PromptEntry.fromJson(entry as Map<String, dynamic>),
+    ),
+  );
+
+  /// 明确迁移新版 v1 骨架，不接收旧版 ChatOption 或其他未知字段。
+  factory Preset.fromLegacyJson(Map<String, dynamic> json) {
+    if (json.keys.any(
+      (key) => !{'schemaVersion', 'id', 'name'}.contains(key),
+    )) {
+      throw const FormatException('不支持的 v1 预设字段');
+    }
+    return Preset(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      entries: builtIn(CharacterKind.assistant).entries,
+    );
+  }
+
+  static Preset builtIn(CharacterKind kind) => Preset(
+    id: 'builtin_${kind.name}',
+    name: kind == CharacterKind.assistant ? '内置助手预设' : '内置完整角色预设',
+    entries: [
+      TextPromptEntry(
+        id: 'character',
+        name: '角色定义',
+        content:
+            kind == CharacterKind.assistant
+                ? '{{prompt}}'
+                : '你是 {{char}}。\n\n{{brief}}\n\n{{prompt}}',
+      ),
+      if (kind == CharacterKind.roleplay)
+        const TextPromptEntry(
+          id: 'relations',
+          name: '人物关系',
+          content: '{{relations}}',
+        ),
+      const HistoryPromptEntry(id: 'history', name: '聊天历史'),
+    ],
+  );
+
+  @override
+  Map<String, dynamic> toJson() => {
+    ...super.toJson(),
+    'entries': entries.map((e) => e.toJson()).toList(),
+  };
+
+  Preset copyWith({String? name, Iterable<PromptEntry>? entries}) =>
+      Preset(id: id, name: name ?? this.name, entries: entries ?? this.entries);
+}

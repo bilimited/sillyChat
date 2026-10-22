@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "builtin_deepseek",
+      "name": "DeepSeek",
+      "adapterType": "deepseek",
+      "baseUrl": "https://api.deepseek.com",
+      "models": [
+        {"id": "deepseek-flash", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1048576, "maxOutputTokens": 393216, "reasoningEfforts": ["none", "low", "high", "max"]},
+        {"id": "deepseek-v4-pro", "supportsImages": false, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1048576, "maxOutputTokens": 393216, "reasoningEfforts": ["none", "low", "high", "max"]}
+      ]
+    },
+    {
+      "id": "builtin_openai",
+      "name": "OpenAI",
+      "adapterType": "openaiResponses",
+      "baseUrl": "https://api.openai.com/v1",
+      "models": [
+        {"id": "gpt-4.1", "supportsImages": true, "supportsTools": true, "supportsReasoning": false, "contextWindow": 1047576, "maxOutputTokens": 32768},
+        {"id": "gpt-6-astra", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1050000, "maxOutputTokens": 128000, "reasoningEfforts": ["low", "medium", "high", "xhigh", "max"]}
+      ]
+    }
+  ]
+}

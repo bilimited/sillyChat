@@ -1,0 +1,42 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../repositories/entity_repository.dart';
+import '../models/named_entity.dart';
+
+/// 模块唯一的列表状态。写入成功后刷新；失败保留已有状态并向调用方抛出。
+abstract class EntityNotifier<T extends NamedEntity>
+    extends AsyncNotifier<EntityCollection<T>> {
+  Future<EntityRepository<T>> get repository;
+  late Future<EntityRepository<T>> _repository;
+  Future<void> _pending = Future<void>.value();
+
+  @override
+  Future<EntityCollection<T>> build() async {
+    _repository = repository;
+    return (await _repository).list();
+  }
+
+  Future<void> _change(
+    Future<void> Function(EntityRepository<T>) action, {
+    bool recover = false,
+  }) {
+    final result = _pending.then((_) async {
+      // 防止初始化的旧快照覆盖刚完成的修改。
+      try {
+        await future;
+      } catch (_) {
+        if (!recover) rethrow;
+      }
+      final repo = await _repository;
+      await action(repo);
+      final snapshot = await repo.list();
+      if (ref.mounted) state = AsyncData(snapshot);
+    });
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
+  Future<void> save(T entity) => _change((repo) => repo.save(entity));
+  Future<void> delete(String id) => _change((repo) => repo.delete(id));
+  Future<void> reload() => _change((_) async {}, recover: true);
+}

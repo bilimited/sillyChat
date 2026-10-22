@@ -1,0 +1,74 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/conversation.dart';
+import '../repositories/conversation_repository.dart';
+import 'chat_notifier.dart';
+
+final conversationsProvider =
+    AsyncNotifierProvider<ConversationNotifier, ConversationCatalog>(
+      ConversationNotifier.new,
+      retry: (_, __) => null,
+    );
+
+/// 列表只缓存派生摘要；创建/删除也委托给对应会话的唯一修改入口。
+class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
+  Future<void> _pending = Future.value();
+
+  @override
+  Future<ConversationCatalog> build() async =>
+      (await ref.watch(conversationRepositoryProvider.future)).listSummaries();
+
+  Future<DirectConversation> createDirect(
+    String name, {
+    required String characterId,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final conversation = DirectConversation(
+      id: const Uuid().v4(),
+      name: name,
+      characterId: characterId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await ref.read(chatProvider(conversation.id).notifier).create(conversation);
+    return conversation;
+  }
+
+  Future<GroupConversation> createGroup(
+    String name, {
+    required Iterable<String> memberCharacterIds,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final conversation = GroupConversation(
+      id: const Uuid().v4(),
+      name: name,
+      memberCharacterIds: memberCharacterIds,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await ref.read(chatProvider(conversation.id).notifier).create(conversation);
+    return conversation;
+  }
+
+  Future<void> delete(String id) =>
+      ref.read(chatProvider(id).notifier).delete();
+
+  /// 保存后发布 Repository 已更新的摘要快照，不失效或重新扫描完整历史。
+  Future<void> refresh({bool rebuild = false}) {
+    final result = _pending.then((_) async {
+      try {
+        await future;
+      } catch (_) {
+        // 初次读取失败后仍允许显式修复。
+      }
+      final repository = await ref.read(conversationRepositoryProvider.future);
+      final catalog = await repository.listSummaries(rebuild: rebuild);
+      if (ref.mounted) state = AsyncData(catalog);
+    });
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
+  Future<void> reload() => refresh(rebuild: true);
+}

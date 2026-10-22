@@ -1,0 +1,77 @@
+import '../api/api_config.dart';
+
+enum AppThemeMode { system, light, dark }
+
+enum ModelPurpose { chat, quick }
+
+class ModelRef {
+  ModelRef({required this.providerId, required this.modelId}) {
+    if (providerId.trim().isEmpty) throw const FormatException('服务商 ID 不能为空');
+    if (modelId.trim().isEmpty) throw const FormatException('模型 ID 不能为空');
+  }
+  final String providerId;
+  final String modelId;
+  factory ModelRef.fromJson(Map<String, dynamic> json) => ModelRef(
+    providerId: json['providerId'] as String,
+    modelId: json['modelId'] as String,
+  );
+  Map<String, dynamic> toJson() => {
+    'providerId': providerId,
+    'modelId': modelId,
+  };
+}
+
+class AppSettings {
+  const AppSettings({
+    this.themeMode = AppThemeMode.system,
+    this.defaultModel,
+    this.quickModel,
+    this.network = const ApiNetworkOptions(),
+  });
+  final AppThemeMode themeMode;
+  final ModelRef? defaultModel;
+  final ModelRef? quickModel;
+  final ApiNetworkOptions network;
+
+  ModelRef? modelFor(ModelPurpose purpose) => switch (purpose) {
+    ModelPurpose.chat => defaultModel,
+    ModelPurpose.quick => quickModel ?? defaultModel,
+  };
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    themeMode: AppThemeMode.values.byName(json['themeMode'] as String),
+    defaultModel:
+        json['defaultModel'] == null
+            ? null
+            : ModelRef.fromJson(json['defaultModel'] as Map<String, dynamic>),
+    quickModel:
+        json['quickModel'] == null
+            ? null
+            : ModelRef.fromJson(json['quickModel'] as Map<String, dynamic>),
+    network:
+        json['network'] == null
+            ? const ApiNetworkOptions()
+            : ApiNetworkOptions.fromJson(
+              json['network'] as Map<String, dynamic>,
+            ),
+  );
+  Map<String, dynamic> toJson() => {
+    'themeMode': themeMode.name,
+    'defaultModel': defaultModel?.toJson(),
+    'quickModel': quickModel?.toJson(),
+    'network': network.toJson(),
+  };
+
+  AppSettings copyWith({
+    AppThemeMode? themeMode,
+    ModelRef? defaultModel,
+    ModelRef? quickModel,
+    bool clearDefaultModel = false,
+    bool clearQuickModel = false,
+    ApiNetworkOptions? network,
+  }) => AppSettings(
+    themeMode: themeMode ?? this.themeMode,
+    defaultModel: clearDefaultModel ? null : defaultModel ?? this.defaultModel,
+    quickModel: clearQuickModel ? null : quickModel ?? this.quickModel,
+    network: network ?? this.network,
+  );
+}

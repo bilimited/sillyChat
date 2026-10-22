@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.18.1+1
 
 environment:
-  sdk: ^3.5.4
+  sdk: ^3.7.0
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -48,6 +48,8 @@ dependencies:
   image_picker: ^1.0.7
    
   get: ^4.7.2
+  flutter_riverpod: ^3.3.2
+  flutter_secure_storage: ^9.2.4
   http: ^1.1.0
 
   encrypt: ^5.0.3
@@ -132,6 +134,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - lib/silly-chat/config/
     - assets/
     - assets/webview/
     - assets/webview/relation_map/
