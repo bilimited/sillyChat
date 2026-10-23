@@ -103,6 +103,23 @@ class ProviderProfileNotifier
     );
   });
 
+  Future<void> setModelContextWindow(
+    String id,
+    String modelId,
+    int? contextWindow,
+  ) => _serial((repository, _) async {
+    final profile = await repository.get(id);
+    if (profile == null || profile.isBuiltin) {
+      throw StateError('只能修改自定义服务商的模型窗口');
+    }
+    final value = modelId.trim();
+    if (value.isEmpty) throw ArgumentError('模型 ID 不能为空');
+    final models = {for (final model in profile.models) model.id: model};
+    models[value] = (models[value] ?? ModelDescriptor(id: value))
+        .withContextWindow(contextWindow);
+    await repository.save(profile.copyWith(models: models.values));
+  });
+
   Future<({ApiClient client, ModelDescriptor model})> resolve(
     ModelRef selection,
     ApiNetworkOptions network,

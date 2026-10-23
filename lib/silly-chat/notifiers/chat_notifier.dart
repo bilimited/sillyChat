@@ -396,6 +396,17 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           regenerateMessageId == null
               ? original.history
               : original.history.moveTo(original.messages.last.parentId);
+      MessageContextUsage? contextUsage;
+      void recordUsage(api.TokenUsage? usage) {
+        final inputTokens = usage?.inputTokens;
+        if (inputTokens != null) {
+          contextUsage = MessageContextUsage(
+            inputTokens: inputTokens,
+            contextWindow: resolved.model.contextWindow,
+          );
+        }
+      }
+
       Conversation withText(String text, MessageState messageState) {
         final message = Message(
           id: messageId,
@@ -404,6 +415,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           content: text,
           createdAt: now,
           state: messageState,
+          contextUsage: contextUsage,
         );
         return original.copyWith(
           history: base.append(message),
@@ -416,6 +428,12 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       _handle = client.generate(request);
       // 立即订阅，避免广播流丢失首个增量。等待终态后才释放订阅和保活。
       await for (final event in _handle!.events) {
+        if (event is api.UsageReceived) {
+          recordUsage(event.usage);
+          if (ref.mounted && contextUsage != null) {
+            state = AsyncData(withText(text, MessageState.incomplete));
+          }
+        }
         if (event is api.TextDelta || event is api.RefusalDelta) {
           text +=
               event is api.TextDelta
@@ -442,6 +460,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       }
       final result = await _handle!.result;
       if (!ref.mounted) return;
+      recordUsage(result.usage);
       text =
           result.message.parts
               .map(
@@ -457,7 +476,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           text.trim().isNotEmpty &&
           result.finishReason != api.FinishReason.length &&
           result.finishReason != api.FinishReason.toolCalls;
-      if (text.isNotEmpty) {
+      if (text.isNotEmpty || contextUsage != null) {
         retryId = messageId;
         state = AsyncData(withText(text, MessageState.incomplete));
         await _publish(

@@ -128,9 +128,15 @@ class ProviderProfileRepository extends EntityRepository<ProviderProfile> {
           if (ids.length != cached.length || ids.any((id) => id.trim().isEmpty))
             throw const FormatException('模型 ID 为空或重复');
           for (final model in cached) {
-            models[model.id] = (models[model.id] ??
-                    ModelDescriptor(id: model.id))
-                .overlay(model);
+            final defined = models[model.id];
+            var merged = (defined ?? ModelDescriptor(id: model.id)).overlay(
+              model,
+            );
+            // 自定义模型的手填窗口是用户数据，不能被可重建缓存覆盖。
+            if (!profile.isBuiltin && defined?.contextWindow != null) {
+              merged = merged.withContextWindow(defined!.contextWindow);
+            }
+            models[model.id] = merged;
           }
           refreshedAt = time;
         }

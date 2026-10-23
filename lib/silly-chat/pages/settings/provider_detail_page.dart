@@ -88,6 +88,76 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
     });
   }
 
+  Future<void> _editContextWindow(
+    ModelDescriptor model,
+    int? configured,
+  ) async {
+    var text = configured?.toString() ?? '';
+    String? error;
+    final result = await showDialog<({int? window})>(
+      context: context,
+      builder:
+          (context) => StatefulBuilder(
+            builder:
+                (context, setDialogState) => AlertDialog(
+                  title: const Text('最大上下文 Token'),
+                  content: SizedBox(
+                    width: 360,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(model.name ?? model.id),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          key: const ValueKey('model-context-window'),
+                          initialValue: text,
+                          autofocus: true,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: '最大上下文 Token',
+                            hintText: model.contextWindow?.toString(),
+                            errorText: error,
+                          ),
+                          onChanged: (value) => text = value,
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('留空使用服务商返回的窗口；未提供则保持未知。'),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      key: const ValueKey('save-model-context-window'),
+                      onPressed: () {
+                        final value = text.trim();
+                        final window = int.tryParse(value);
+                        if (value.isNotEmpty &&
+                            (window == null || window <= 0)) {
+                          setDialogState(() => error = '请输入正整数，或留空');
+                          return;
+                        }
+                        Navigator.pop(context, (window: window));
+                      },
+                      child: const Text('保存'),
+                    ),
+                  ],
+                ),
+          ),
+    );
+    if (!mounted || result == null) return;
+    await _run((_) async {
+      await ref
+          .read(providersProvider.notifier)
+          .setModelContextWindow(widget.id, model.id, result.window);
+      return '模型上下文窗口已保存';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final providers = ref.watch(providersProvider);
@@ -330,6 +400,24 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
               ),
               enabled: !_busy,
               onTap: () => setState(() => _testModel = model.id),
+              trailing:
+                  entry.profile.isBuiltin
+                      ? null
+                      : IconButton(
+                        key: ValueKey('edit-context-window-${model.id}'),
+                        tooltip: '设置最大上下文 Token',
+                        onPressed:
+                            _busy
+                                ? null
+                                : () => _editContextWindow(
+                                  model,
+                                  entry.profile.models
+                                      .where((item) => item.id == model.id)
+                                      .firstOrNull
+                                      ?.contextWindow,
+                                ),
+                        icon: const Icon(Icons.tune_rounded),
+                      ),
               title: Text(model.name ?? model.id),
               subtitle: Text(
                 [

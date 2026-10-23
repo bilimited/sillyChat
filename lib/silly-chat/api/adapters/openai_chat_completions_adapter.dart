@@ -22,6 +22,7 @@ class OpenAiChatCompletionsAdapter extends ProviderAdapter {
     return {
       'model': model,
       'stream': request.stream,
+      if (request.stream) 'stream_options': {'include_usage': true},
       'messages': [
         for (final message in request.messages)
           if (message.role == ChatRole.tool)

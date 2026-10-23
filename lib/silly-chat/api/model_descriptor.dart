@@ -21,7 +21,22 @@ class ModelDescriptor {
   }) : reasoningEfforts =
            reasoningEfforts == null
                ? null
-               : List.unmodifiable(reasoningEfforts);
+               : List.unmodifiable(reasoningEfforts) {
+    if (contextWindow != null && contextWindow! <= 0) {
+      throw const FormatException('上下文窗口必须为正整数');
+    }
+  }
+
+  ModelDescriptor withContextWindow(int? value) => ModelDescriptor(
+    id: id,
+    name: name,
+    supportsImages: supportsImages,
+    supportsTools: supportsTools,
+    supportsReasoning: supportsReasoning,
+    contextWindow: value,
+    maxOutputTokens: maxOutputTokens,
+    reasoningEfforts: reasoningEfforts,
+  );
 
   /// Non-null fields from the override take precedence.
   ModelDescriptor overlay(ModelDescriptor other) => ModelDescriptor(

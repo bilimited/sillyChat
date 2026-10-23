@@ -817,6 +817,7 @@ void main() {
       await tester.tap(find.byTooltip('聊天信息'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('暂无上下文用量'), findsOneWidget);
       await tester.tap(find.text('检视上下文'));
       await waitFor(
         tester,
@@ -841,6 +842,62 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('chat info follows the branch and handles unknown windows', (
+    tester,
+  ) async {
+    final conversation = await seed(tester);
+    final history = conversation.history
+        .append(
+          Message(
+            id: 'known',
+            sender: CharacterSender(character.id),
+            content: '回复',
+            createdAt: DateTime.now(),
+            contextUsage: MessageContextUsage(
+              inputTokens: 250,
+              contextWindow: 1000,
+            ),
+          ),
+        )
+        .append(
+          Message(
+            id: 'unknown-window',
+            parentId: 'known',
+            sender: CharacterSender(character.id),
+            content: '新回复',
+            createdAt: DateTime.now(),
+            contextUsage: MessageContextUsage(inputTokens: 500),
+          ),
+        );
+    await tester.runAsync(
+      () => repository.save(conversation.copyWith(history: history)),
+    );
+    await launch(tester, id: conversation.id);
+    await tester.tap(find.byTooltip('聊天信息'));
+    await tester.pumpAndSettle();
+    expect(find.text('上下文使用：500 Token'), findsOneWidget);
+    expect(find.textContaining('模型窗口未知'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    final chat = container.read(chatProvider(conversation.id).notifier);
+    var moved = false;
+    unawaited(chat.moveTo('known').then((_) => moved = true));
+    await waitFor(tester, () => moved);
+    expect(find.text('上下文使用：250 / 1000 Token'), findsOneWidget);
+    expect(find.text('使用程度：25.0%'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      .25,
+    );
+    moved = false;
+    unawaited(chat.moveTo(null).then((_) => moved = true));
+    await waitFor(tester, () => moved);
+    expect(find.text('暂无上下文用量'), findsOneWidget);
+    expect(adapter.requests, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'context inspection supports an unsaved chat and retrying failures',

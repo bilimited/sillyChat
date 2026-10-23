@@ -34,6 +34,32 @@ final class CharacterSender extends MessageSender {
 
 enum MessageState { complete, incomplete }
 
+/// 一次生成的实际输入用量及当时的模型窗口，不包含输出或累计用量。
+final class MessageContextUsage {
+  MessageContextUsage({required this.inputTokens, this.contextWindow}) {
+    if (inputTokens < 0) throw const FormatException('输入 Token 数不能为负数');
+    if (contextWindow != null && contextWindow! <= 0) {
+      throw const FormatException('上下文窗口必须为正整数');
+    }
+  }
+
+  final int inputTokens;
+  final int? contextWindow;
+  double? get fraction =>
+      contextWindow == null ? null : inputTokens / contextWindow!;
+
+  factory MessageContextUsage.fromJson(Map<String, dynamic> json) =>
+      MessageContextUsage(
+        inputTokens: json['inputTokens'] as int,
+        contextWindow: json['contextWindow'] as int?,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'inputTokens': inputTokens,
+    if (contextWindow != null) 'contextWindow': contextWindow,
+  };
+}
+
 /// 一个确定历史位置的消息；编辑和重试创建新节点，不修改原节点。
 final class Message {
   static const _unchanged = Object();
@@ -44,6 +70,7 @@ final class Message {
     required DateTime createdAt,
     this.parentId,
     this.state = MessageState.complete,
+    this.contextUsage,
     Iterable<String> attachmentIds = const [],
   }) : createdAt = createdAt.toUtc(),
        attachmentIds = List.unmodifiable(attachmentIds) {
@@ -73,6 +100,7 @@ final class Message {
 
   /// 生成中的检查点和中断输出不作为完整的助手历史发送。
   final MessageState state;
+  final MessageContextUsage? contextUsage;
 
   factory Message.fromJson(Map<String, dynamic> json) => Message(
     id: json['id'] as String,
@@ -82,6 +110,12 @@ final class Message {
     attachmentIds: (json['attachmentIds'] as List? ?? const []).cast<String>(),
     createdAt: DateTime.parse(json['createdAt'] as String),
     state: MessageState.values.byName(json['state'] as String? ?? 'complete'),
+    contextUsage:
+        json['contextUsage'] == null
+            ? null
+            : MessageContextUsage.fromJson(
+              json['contextUsage'] as Map<String, dynamic>,
+            ),
   );
 
   Map<String, dynamic> toJson() => {
@@ -92,6 +126,7 @@ final class Message {
     'attachmentIds': attachmentIds,
     'createdAt': createdAt.toIso8601String(),
     'state': state.name,
+    if (contextUsage != null) 'contextUsage': contextUsage!.toJson(),
   };
 
   /// 用于构建线性初始历史；运行时由 Notifier 创建替代节点。
@@ -104,5 +139,6 @@ final class Message {
         identical(parentId, _unchanged) ? this.parentId : parentId as String?,
     attachmentIds: attachmentIds,
     state: state,
+    contextUsage: contextUsage,
   );
 }

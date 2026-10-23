@@ -9,15 +9,84 @@ import 'package:flutter_example/silly-chat/storage/json_file_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _time = DateTime.utc(2026, 10, 23);
-Message _node(String id, String? parent) => Message(
-  id: id,
-  parentId: parent,
-  sender: const UserSender(),
-  content: id,
-  createdAt: _time,
-);
+Message _node(String id, String? parent, {MessageContextUsage? usage}) =>
+    Message(
+      id: id,
+      parentId: parent,
+      sender: const UserSender(),
+      content: id,
+      createdAt: _time,
+      contextUsage: usage,
+    );
 
 void main() {
+  test(
+    'context usage follows only the selected path and preserves unknowns',
+    () {
+      final first = MessageContextUsage(inputTokens: 100, contextWindow: 1000);
+      final second = MessageContextUsage(inputTokens: 200);
+      final history = MessageHistory(
+        nodes: [
+          _node('root', null),
+          _node('a', 'root', usage: first),
+          _node('b', 'root', usage: second),
+          _node('manual', 'a'),
+        ],
+        cursorNodeId: 'manual',
+      );
+      expect(history.contextUsage, same(first));
+      expect(history.contextUsage!.fraction, .1);
+      expect(history.moveTo('b').contextUsage, same(second));
+      expect(second.fraction, isNull);
+      expect(history.moveTo('root').contextUsage, isNull);
+      expect(history.moveTo(null).contextUsage, isNull);
+      expect(
+        MessageContextUsage(inputTokens: 0, contextWindow: 100).fraction,
+        0,
+      );
+      expect(() => MessageContextUsage(inputTokens: -1), throwsFormatException);
+      expect(
+        () => MessageContextUsage(inputTokens: 1, contextWindow: 0),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
+    'v6 messages remain unknown and upgrade only on an explicit save',
+    () async {
+      final root = await Directory.systemTemp.createTemp('silly-chat-context-');
+      addTearDown(() => root.delete(recursive: true));
+      final store = JsonFileStore(root);
+      final repository = ConversationRepository(
+        store,
+        cacheStore: JsonFileStore(Directory('${root.path}/cache')),
+      );
+      final conversation = DirectConversation(
+        id: 'chat',
+        name: '聊天',
+        characterId: 'role',
+        createdAt: _time,
+        updatedAt: _time,
+        messages: [_node('old', null)],
+      );
+      await store.write(
+        'conversations',
+        'chat',
+        conversation.toJson(),
+        schemaVersion: 6,
+      );
+      final file = File('${root.path}/conversations/chat.json');
+      final original = await file.readAsString();
+      final loaded = (await repository.get('chat'))!;
+      expect(loaded.history.contextUsage, isNull);
+      expect(loaded.messages.single.contextUsage, isNull);
+      expect(await file.readAsString(), original);
+      await repository.save(loaded);
+      expect(jsonDecode(await file.readAsString())['schemaVersion'], 7);
+    },
+  );
+
   test('moving anywhere preserves the tree; continuing shares ancestors', () {
     final tree = MessageHistory(
       nodes: [
@@ -112,7 +181,15 @@ void main() {
         createdAt: _time,
         updatedAt: _time,
         history: MessageHistory(
-          nodes: [_node('a', null), _node('b', 'a'), _node('c', 'a')],
+          nodes: [
+            _node('a', null),
+            _node(
+              'b',
+              'a',
+              usage: MessageContextUsage(inputTokens: 10, contextWindow: 100),
+            ),
+            _node('c', 'a', usage: MessageContextUsage(inputTokens: 20)),
+          ],
           cursorNodeId: 'c',
         ),
       );
@@ -124,7 +201,7 @@ void main() {
                 ).readAsString(),
               )
               as Map;
-      expect(saved['schemaVersion'], 6);
+      expect(saved['schemaVersion'], 7);
       expect(saved['cursorNodeId'], 'c');
       expect(saved.containsKey('messages'), isFalse);
       expect(saved.containsKey('branches'), isFalse);
@@ -134,6 +211,8 @@ void main() {
       }
       final restored = (await repository.get('chat'))!;
       expect(restored.toJson(), conversation.toJson());
+      expect(restored.history.contextUsage!.inputTokens, 20);
+      expect(restored.history.moveTo('b').contextUsage!.fraction, .1);
       expect(restored.messages.map((m) => m.id), ['a', 'c']);
       expect(restored.history.moveTo('b').messages.map((m) => m.id), [
         'a',

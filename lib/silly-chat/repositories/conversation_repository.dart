@@ -35,7 +35,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
+  @override
+  Set<int> get supportedVersions => const {6, 7};
   @override
   Conversation decode(Map<String, dynamic> json) => Conversation.fromJson(json);
 

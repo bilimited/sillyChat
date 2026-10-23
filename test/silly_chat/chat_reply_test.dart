@@ -122,6 +122,211 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  for (final protocol in ['deepseek', 'responses', 'chatCompletions']) {
+    test(
+      '$protocol persists only input usage with the request window',
+      () async {
+        adapter = FakeAdapter(
+          (_) => sseBody(
+            protocol == 'responses'
+                ? sse({
+                  'type': 'response.completed',
+                  'response': openResponse(),
+                })
+                : protocol == 'chatCompletions'
+                ? sse(deepChunk(text: '回复', finish: 'stop')) +
+                    sse({
+                      'choices': [],
+                      'usage': {
+                        'prompt_tokens': 10,
+                        'completion_tokens': 2,
+                        'total_tokens': 12,
+                      },
+                    }) +
+                    'data: [DONE]\n\n'
+                : sse(
+                      deepChunk(
+                        text: '回复',
+                        finish: 'stop',
+                        usage: {
+                          'prompt_tokens': 10,
+                          'completion_tokens': 2,
+                          'total_tokens': 12,
+                          'prompt_cache_hit_tokens': 4,
+                        },
+                      ),
+                    ) +
+                    'data: [DONE]\n\n',
+          ),
+        );
+        var window = 1048576;
+        final providers = container.read(providersProvider.notifier);
+        if (protocol == 'responses') {
+          window = 1047576;
+          await providers.setKey('builtin_openai', 'test-key');
+          await container
+              .read(settingsProvider.notifier)
+              .setModel(
+                ModelPurpose.chat,
+                ModelRef(providerId: 'builtin_openai', modelId: 'gpt-4.1'),
+              );
+        } else if (protocol == 'chatCompletions') {
+          window = 128000;
+          final providerId = await providers.saveCustom(
+            name: '兼容接口',
+            baseUrl: 'https://example.com/v1',
+            apiKey: 'test-key',
+          );
+          await providers.setModelContextWindow(providerId, 'model', window);
+          await container
+              .read(settingsProvider.notifier)
+              .setModel(
+                ModelPurpose.chat,
+                ModelRef(providerId: providerId, modelId: 'model'),
+              );
+        }
+        final chat = container.read(chatProvider(id).notifier);
+        await chat.send('问题');
+        await chat.generateReply();
+        expect(container.read(chatReplyProvider(id)).error, isNull);
+        final saved = (await repository.get(id))!;
+        expect(saved.messages.first.contextUsage, isNull);
+        expect(saved.messages.last.toJson()['contextUsage'], {
+          'inputTokens': 10,
+          'contextWindow': window,
+        });
+        if (protocol == 'chatCompletions') {
+          expect(adapter.requests.single.data['stream_options'], {
+            'include_usage': true,
+          });
+        }
+      },
+    );
+  }
+
+  test(
+    'regeneration keeps branch usage and request-time windows independent',
+    () async {
+      var includeUsage = true;
+      adapter = FakeAdapter(
+        (_) => sseBody(
+          sse(
+                deepChunk(
+                  text: '回复',
+                  finish: 'stop',
+                  usage:
+                      includeUsage
+                          ? {'prompt_tokens': adapter.requests.length * 100}
+                          : null,
+                ),
+              ) +
+              'data: [DONE]\n\n',
+        ),
+      );
+      final providers = container.read(providersProvider.notifier);
+      final providerId = await providers.saveCustom(
+        name: '兼容接口',
+        baseUrl: 'https://example.com/v1',
+        apiKey: 'key',
+      );
+      await providers.setModelContextWindow(providerId, 'model', 1000);
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(providerId: providerId, modelId: 'model'),
+          );
+      final chat = container.read(chatProvider(id).notifier);
+      final user = (await chat.send('问题')).message;
+      await chat.generateReply();
+      final first = (await repository.get(id))!.messages.last;
+      await providers.setModelContextWindow(providerId, 'model', 2000);
+      expect(
+        (await repository.get(id))!.history.contextUsage!.contextWindow,
+        1000,
+      );
+      await chat.generateReply(regenerateMessageId: first.id);
+      final second = (await repository.get(id))!.messages.last;
+      expect(second.contextUsage!.inputTokens, 200);
+      expect(second.contextUsage!.contextWindow, 2000);
+      await chat.moveTo(first.id);
+      expect(
+        container
+            .read(chatProvider(id))
+            .requireValue!
+            .history
+            .contextUsage!
+            .inputTokens,
+        100,
+      );
+      await chat.moveTo(user.id);
+      expect(
+        container.read(chatProvider(id)).requireValue!.history.contextUsage,
+        isNull,
+      );
+      await chat.moveTo(second.id);
+      includeUsage = false;
+      await chat.send('未返回统计的问题');
+      await chat.generateReply();
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.last.contextUsage, isNull);
+      expect(saved.history.contextUsage!.inputTokens, 200);
+    },
+  );
+
+  test(
+    'usage without body survives cancellation, and save failures remain visible',
+    () async {
+      final source = StreamController<Uint8List>();
+      addTearDown(source.close);
+      adapter = FakeAdapter((_) => liveBody(source));
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('问题');
+      final generation = chat.generateReply();
+      source.add(wire(sse(deepChunk(usage: {'prompt_tokens': 42}))));
+      await until(
+        () =>
+            container
+                .read(chatProvider(id))
+                .asData
+                ?.value
+                ?.history
+                .contextUsage !=
+            null,
+      );
+      chat.stopReply();
+      await generation;
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.last.content, isEmpty);
+      expect(saved.messages.last.state, MessageState.incomplete);
+      expect(saved.history.contextUsage!.inputTokens, 42);
+      expect(container.read(chatReplyProvider(id)).error, isNotNull);
+
+      adapter = FakeAdapter(
+        (_) => sseBody(
+          sse(deepChunk(finish: 'stop', usage: {'prompt_tokens': 50})) +
+              'data: [DONE]\n\n',
+        ),
+      );
+      await container
+          .read(providersProvider.notifier)
+          .setKey('builtin_deepseek', 'changed-key');
+      repository.failSave = true;
+      await chat.generateReply(regenerateMessageId: saved.messages.last.id);
+      expect(container.read(chatReplyProvider(id)).error, contains('保存失败'));
+      expect((await repository.get(id))!.history.contextUsage!.inputTokens, 42);
+      expect(
+        container
+            .read(chatProvider(id))
+            .requireValue!
+            .history
+            .contextUsage!
+            .inputTokens,
+        50,
+      );
+    },
+  );
+
   test(
     'inspection matches the next reply context with presets, lorebooks and active versions',
     () async {

@@ -164,6 +164,13 @@ class MessageBubble extends StatelessWidget {
                                       ),
                                       onTapLink: onTapLink,
                                     ),
+                                  if (message.content.isEmpty &&
+                                      message.attachmentIds.isEmpty &&
+                                      message.state == MessageState.incomplete)
+                                    Text(
+                                      '未收到回复正文',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
                                 ],
                               ),
                             ),

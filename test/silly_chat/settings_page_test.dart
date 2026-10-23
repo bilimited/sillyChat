@@ -246,6 +246,35 @@ void main() {
                 .models
                 .isNotEmpty,
       );
+      await tap(tester, key('edit-context-window-private-model'));
+      await tester.enterText(key('model-context-window'), '0');
+      await tester.tap(key('save-model-context-window'));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入正整数，或留空'), findsOneWidget);
+      await tester.enterText(key('model-context-window'), '128000');
+      await tester.tap(key('save-model-context-window'));
+      await waitFor(
+        tester,
+        () => find.text('模型上下文窗口已保存').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('上下文 128000'), findsOneWidget);
+      await tap(tester, key('edit-context-window-private-model'));
+      await tester.enterText(key('model-context-window'), '');
+      await tester.tap(key('save-model-context-window'));
+      await waitFor(
+        tester,
+        () =>
+            container
+                .read(providersProvider)
+                .requireValue
+                .items
+                .last
+                .models
+                .single
+                .contextWindow ==
+            null,
+      );
+      expect(find.text('能力信息未知'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.pageBack();

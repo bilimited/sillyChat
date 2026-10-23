@@ -49,6 +49,14 @@ final class MessageHistory {
   late final List<Message> messages = _path();
   late final List<HistoryLocation> locations = _locations();
 
+  /// 只沿当前路径寻找最近一次已记录的请求，不读取其他分支的统计。
+  MessageContextUsage? get contextUsage {
+    for (final message in messages.reversed) {
+      if (message.contextUsage != null) return message.contextUsage;
+    }
+    return null;
+  }
+
   List<Message> _path() {
     final reversed = <Message>[];
     String? id = cursorNodeId;

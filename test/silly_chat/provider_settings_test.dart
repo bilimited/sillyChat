@@ -186,6 +186,80 @@ void main() {
   );
 
   test(
+    'manual model windows survive discovery, cache loss and reload',
+    () async {
+      final notifier = container.read(providersProvider.notifier);
+      final id = await notifier.saveCustom(
+        name: '兼容接口',
+        baseUrl: 'https://example.com/v1',
+        apiKey: 'key',
+      );
+      final repository = await container.read(
+        providerRepositoryProvider.future,
+      );
+      await repository.saveModels((await repository.get(id))!, [
+        ModelDescriptor(
+          id: 'remote-model',
+          contextWindow: 2000,
+          supportsImages: true,
+        ),
+      ]);
+      await notifier.reload();
+      await notifier.setModelContextWindow(id, 'remote-model', 1000);
+      var entry = container.read(providersProvider).requireValue.items.last;
+      expect(entry.models.single.contextWindow, 1000);
+      expect(entry.models.single.supportsImages, true);
+      await notifier.setModelContextWindow(id, 'remote-model', null);
+      expect(
+        container
+            .read(providersProvider)
+            .requireValue
+            .items
+            .last
+            .models
+            .single
+            .contextWindow,
+        2000,
+      );
+      await notifier.setModelContextWindow(id, 'remote-model', 1000);
+      await notifier.refreshModels(id, const ApiNetworkOptions());
+      expect(
+        container
+            .read(providersProvider)
+            .requireValue
+            .items
+            .last
+            .models
+            .single
+            .contextWindow,
+        1000,
+      );
+      await expectLater(
+        notifier.setModelContextWindow(id, 'remote-model', 0),
+        throwsFormatException,
+      );
+      await expectLater(
+        notifier.setModelContextWindow('builtin_openai', 'gpt-4.1', 1),
+        throwsStateError,
+      );
+      await (await container.read(
+        cacheFileStoreProvider.future,
+      )).delete('provider_models', id);
+      container.dispose();
+      container = makeContainer();
+      entry = (await container.read(providersProvider.future)).items.last;
+      expect(entry.models.single.contextWindow, 1000);
+      final resolved = await container
+          .read(providersProvider.notifier)
+          .resolve(
+            ModelRef(providerId: id, modelId: 'remote-model'),
+            const ApiNetworkOptions(),
+          );
+      expect(resolved.model.contextWindow, 1000);
+    },
+  );
+
+  test(
     'refresh merges known capabilities, isolates custom providers and retains cache on failure',
     () async {
       final notifier = container.read(providersProvider.notifier);

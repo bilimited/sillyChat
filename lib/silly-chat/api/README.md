@@ -38,6 +38,7 @@ await connections.close();
 - `deepseek`：`/chat/completions`，处理 DeepSeek 专用 thinking、工具限制、历史 reasoning_content、模型能力查询和余额。
 - `openaiChatCompletions`：通用 `/chat/completions`，不发送 DeepSeek 专用字段，不自动切换协议；支持文本、图片、工具与拒绝内容。兼容服务的具体能力仍由服务端决定。
 - 两种 Chat Completions 实现只共享响应解码器，编码各自独立。通用实现当前拒绝推理历史回传，避免猜测兼容性。
+- 通用 Chat Completions 流式请求开启 `stream_options.include_usage`，解码器独立处理用量块（包括空 `choices`）；DeepSeek 最后内容块和 Responses 终态中的用量统一为 `TokenUsage.inputTokens` 等字段。应用消息只保存本次输入量和窗口快照，不累计通信层用量。
 - `ModelDescriptor` 位于 `model_descriptor.dart`，未知能力为 null，不等于不支持。能力优先级为本次请求 `modelOverride`、当前客户端最近发现的非空字段、未知默认值。通信层不再按品牌自动套用静态模型目录；预装和缓存能力由应用按服务商解析后传入。
 - `ChatMessage` 保持有序的文本、图像、推理、拒绝、工具调用/结果内容块；工具历史必须完整对应，工具参数须为 JSON 对象。不完整调用不能执行或回放。模块不执行工具。
 - 不自动裁剪上下文、估算 token、合并相邻消息或选择用途模型；已知能力用于请求校验。本阶段不发送温度、TopK、TopP 与惩罚参数。

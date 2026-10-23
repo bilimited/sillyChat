@@ -515,22 +515,64 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final inspect = await showDialog<bool>(
       context: context,
       builder:
-          (context) => AlertDialog(
-            title: const Text('聊天信息'),
-            content: const SizedBox(width: 360, height: 80),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('关闭'),
-              ),
-              FilledButton.tonal(
-                onPressed:
-                    snapshot == null
-                        ? null
-                        : () => Navigator.pop(context, true),
-                child: const Text('检视上下文'),
-              ),
-            ],
+          (context) => Consumer(
+            builder: (context, ref, _) {
+              final current =
+                  _conversationId == null
+                      ? snapshot
+                      : ref.watch(chatProvider(_conversationId!)).asData?.value;
+              final usage = current?.history.contextUsage;
+              final fraction = usage?.fraction;
+              return AlertDialog(
+                title: const Text('聊天信息'),
+                content: SizedBox(
+                  width: 360,
+                  child: Column(
+                    key: const ValueKey('chat-context-usage'),
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        usage == null
+                            ? '暂无上下文用量'
+                            : '上下文使用：${usage.inputTokens}'
+                                '${usage.contextWindow == null ? '' : ' / ${usage.contextWindow}'} Token',
+                      ),
+                      if (fraction != null) ...[
+                        const SizedBox(height: 8),
+                        Text('使用程度：${(fraction * 100).toStringAsFixed(1)}%'),
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(
+                          value: fraction.clamp(0.0, 1.0),
+                        ),
+                      ],
+                      if (usage != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          '当前分支最近一次已记录请求的输入统计。'
+                          '${usage.contextWindow == null ? '模型窗口未知。' : ''}'
+                          '下次请求后更新。',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('关闭'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed:
+                        snapshot == null
+                            ? null
+                            : () => Navigator.pop(context, true),
+                    child: const Text('检视上下文'),
+                  ),
+                ],
+              );
+            },
           ),
     );
     if (inspect != true || snapshot == null || !mounted) return;
