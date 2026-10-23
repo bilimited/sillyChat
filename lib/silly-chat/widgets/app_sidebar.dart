@@ -12,12 +12,14 @@ class AppSidebar extends StatelessWidget {
     required this.onOpenCharacters,
     this.history,
     this.onOpenSettings,
+    this.onOpenLorebooks,
   });
 
   final VoidCallback onNewChat;
   final VoidCallback onOpenCharacters;
   final Widget? history;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenLorebooks;
 
   @override
   Widget build(BuildContext context) => Drawer(
@@ -74,10 +76,13 @@ class AppSidebar extends StatelessWidget {
                     leading: Icon(Icons.groups_outlined),
                     title: Text('群聊'),
                   ),
-                  const ListTile(
-                    enabled: false,
-                    leading: Icon(Icons.auto_stories_outlined),
-                    title: Text('世界书'),
+                  ListTile(
+                    key: const ValueKey('open-lorebooks'),
+                    enabled: onOpenLorebooks != null,
+                    onTap: onOpenLorebooks,
+                    leading: const Icon(Icons.auto_stories_outlined),
+                    title: const Text('世界书'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
                   ),
                   const Divider(indent: 12, endIndent: 12),
                 ],

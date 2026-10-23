@@ -19,9 +19,16 @@ class PresetRepository {
     final json = await store.read(
       'presets',
       defaults.id,
-      supportedVersions: const {1, 2},
+      supportedVersions: const {1, 2, 3},
     );
     if (json == null) return defaults;
+    // v2 只有文本和历史条目；不猜测已编辑预设中的世界书插槽位置。
+    if (json['schemaVersion'] == 2 &&
+        (json['entries'] as List).any(
+          (entry) => !{'text', 'history'}.contains(entry['type']),
+        )) {
+      throw const FormatException('不支持的 v2 预设条目类型');
+    }
     final preset =
         json['schemaVersion'] == 1
             ? Preset.fromLegacyJson(json)
@@ -53,7 +60,7 @@ class PresetRepository {
       'presets',
       preset.id,
       preset.copyWith(name: Preset.builtIn(kind).name).toJson(),
-      schemaVersion: 2,
+      schemaVersion: 3,
     );
   }
 }

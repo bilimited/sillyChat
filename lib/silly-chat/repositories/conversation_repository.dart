@@ -35,9 +35,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
   @override
-  Set<int> get supportedVersions => const {1, 2, 3, 4};
+  Set<int> get supportedVersions => const {1, 2, 3, 4, 5};
 
   @override
   Conversation decode(Map<String, dynamic> json) {
@@ -47,6 +47,7 @@ class ConversationRepository extends EntityRepository<Conversation> {
     if (json['schemaVersion'] == 2 || json['schemaVersion'] == 3) {
       return Conversation.fromJson({
         ...json,
+        'lorebookIds': <String>[],
         'messages': [
           for (final message in json['messages'] as List)
             {
@@ -62,7 +63,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
         ],
       });
     }
-    return Conversation.fromJson(json);
+    return Conversation.fromJson(
+      json['schemaVersion'] == 4 ? {...json, 'lorebookIds': <String>[]} : json,
+    );
   }
 
   // 不同会话共用索引，整个“读取/修改摘要—保存”必须串行。

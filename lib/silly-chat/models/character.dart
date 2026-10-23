@@ -4,15 +4,17 @@ enum CharacterKind { assistant, roleplay }
 
 /// 两类角色的共同身份；不包含预设绑定或 API 消息角色。
 sealed class Character extends NamedEntity {
-  const Character({
+  Character({
     required super.id,
     required super.name,
     this.avatarId,
     this.prompt = '',
-  });
+    Iterable<String> lorebookIds = const [],
+  }) : lorebookIds = immutableIds(lorebookIds);
 
   final String? avatarId;
   final String prompt;
+  final List<String> lorebookIds;
 
   CharacterKind get kind;
 
@@ -23,12 +25,14 @@ sealed class Character extends NamedEntity {
           name: json['name'] as String,
           avatarId: json['avatarId'] as String?,
           prompt: json['prompt'] as String? ?? '',
+          lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         ),
         'roleplay' => RoleplayCharacter(
           id: json['id'] as String,
           name: json['name'] as String,
           avatarId: json['avatarId'] as String?,
           prompt: json['prompt'] as String? ?? '',
+          lorebookIds: (json['lorebookIds'] as List).cast<String>(),
           brief: json['brief'] as String? ?? '',
           relations: (json['relations'] as List<dynamic>? ?? const []).map(
             (item) => CharacterRelation.fromJson(item as Map<String, dynamic>),
@@ -56,6 +60,7 @@ sealed class Character extends NamedEntity {
     'kind': kind.name,
     'avatarId': avatarId,
     'prompt': prompt,
+    'lorebookIds': lorebookIds,
   };
 
   /// 不可修改 ID 或类别；clearAvatar 用于明确清空可空的头像引用。
@@ -64,15 +69,17 @@ sealed class Character extends NamedEntity {
     String? avatarId,
     bool clearAvatar = false,
     String? prompt,
+    Iterable<String>? lorebookIds,
   });
 }
 
 final class AssistantCharacter extends Character {
-  const AssistantCharacter({
+  AssistantCharacter({
     required super.id,
     required super.name,
     super.avatarId,
     super.prompt,
+    super.lorebookIds,
   });
 
   @override
@@ -84,11 +91,13 @@ final class AssistantCharacter extends Character {
     String? avatarId,
     bool clearAvatar = false,
     String? prompt,
+    Iterable<String>? lorebookIds,
   }) => AssistantCharacter(
     id: id,
     name: name ?? this.name,
     avatarId: clearAvatar ? null : avatarId ?? this.avatarId,
     prompt: prompt ?? this.prompt,
+    lorebookIds: lorebookIds ?? this.lorebookIds,
   );
 }
 
@@ -120,6 +129,7 @@ final class RoleplayCharacter extends Character {
     required super.name,
     super.avatarId,
     super.prompt,
+    super.lorebookIds,
     this.brief = '',
     Iterable<CharacterRelation> relations = const [],
   }) : relations = List.unmodifiable(relations);
@@ -143,6 +153,7 @@ final class RoleplayCharacter extends Character {
     String? avatarId,
     bool clearAvatar = false,
     String? prompt,
+    Iterable<String>? lorebookIds,
     String? brief,
     Iterable<CharacterRelation>? relations,
   }) => RoleplayCharacter(
@@ -150,6 +161,7 @@ final class RoleplayCharacter extends Character {
     name: name ?? this.name,
     avatarId: clearAvatar ? null : avatarId ?? this.avatarId,
     prompt: prompt ?? this.prompt,
+    lorebookIds: lorebookIds ?? this.lorebookIds,
     brief: brief ?? this.brief,
     relations: relations ?? this.relations,
   );

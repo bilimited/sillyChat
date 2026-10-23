@@ -13,9 +13,11 @@ import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
 import 'conversation_notifier.dart';
 import 'chat_connection.dart';
-import 'chat_context.dart';
 import 'chat_reply_state.dart';
 import 'preset_notifier.dart';
+import 'lorebook_notifier.dart';
+import 'lorebook_context.dart';
+import 'settings_notifier.dart';
 
 final chatProvider = AsyncNotifierProvider.autoDispose
     .family<ChatNotifier, Conversation?, String>(
@@ -108,6 +110,37 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     });
   }
 
+  Future<void> setLorebookIds(Iterable<String> ids) {
+    final snapshot = List<String>.of(ids);
+    return _serial((repository) async {
+      final current = await _current();
+      await _publish(
+        repository,
+        current.copyWith(lorebookIds: snapshot, updatedAt: DateTime.now()),
+      );
+    });
+  }
+
+  Future<void> deactivateLorebook(String bookId) => _serial((repository) async {
+    final current = await _current();
+    if (current is! DirectConversation) throw StateError('群聊界面尚未开放');
+    final settings = await ref.read(settingsProvider.future);
+    final characters = await ref.read(characterRepositoryProvider.future);
+    final character = await characters.get(current.characterId);
+    if (character == null) throw StateError('角色暂不可用，无法修改激活来源');
+    if (settings.globalLorebookIds.contains(bookId) ||
+        character.lorebookIds.contains(bookId)) {
+      throw StateError('全局或角色激活的世界书无法在聊天中停用');
+    }
+    await _publish(
+      repository,
+      current.copyWith(
+        lorebookIds: current.lorebookIds.where((id) => id != bookId),
+        updatedAt: DateTime.now(),
+      ),
+    );
+  });
+
   /// 仅保存用户消息；普通聊天返回自动回复目标，群聊目标为 null。
   Future<({Message message, String? replyCharacterId})> send(
     String content, {
@@ -135,12 +168,22 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<void> sendAndReply(
     String content, {
     List<ImageDraft> images = const [],
+    List<String> lorebookIds = const [],
     String? approvedImageModelKey,
   }) async {
+    final pendingLorebookIds = List<String>.of(lorebookIds);
     final link = ref.keepAlive();
     try {
       await _serial((repository) async {
         final current = await _current();
+        if (pendingLorebookIds.isNotEmpty) {
+          final books = await ref.read(lorebooksProvider.future);
+          for (final bookId in pendingLorebookIds) {
+            if (!books.items.any((book) => book.id == bookId)) {
+              throw const FormatException('所选世界书已删除或无法读取，请移除对应标签后重试');
+            }
+          }
+        }
         if (images.length > AttachmentRepository.maxImagesPerMessage) {
           throw const FormatException('每条消息最多选择 8 张图片');
         }
@@ -167,7 +210,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         }
         await _add(
           repository,
-          current,
+          current.copyWith(
+            lorebookIds: {...current.lorebookIds, ...pendingLorebookIds},
+          ),
           const UserSender(),
           content,
           attachmentIds: ids,
@@ -216,14 +261,20 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       final preset = await ref
           .read(presetsProvider.notifier)
           .resolve(character.kind);
-      final messages = buildChatContext(
+      final settings = await ref.read(settingsProvider.future);
+      final lorebooks = await ref.read(lorebooksProvider.future);
+      final context = await buildLorebookChatContext(
         conversation: original,
         characters: {character.id: character},
         regenerateMessageId: regenerateMessageId,
         preset: preset,
         now: requestTime,
         imageForId: ChatImages.reference,
+        globalLorebookIds: settings.globalLorebookIds,
+        lorebooks: lorebooks,
+        evaluate: ref.read(lorebookEvaluatorProvider),
       );
+      final messages = context.messages;
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');
       final resolved = await resolveChatModel(ref);
       final client = resolved.client;

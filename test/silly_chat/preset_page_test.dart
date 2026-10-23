@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/models/preset.dart';
+import 'package:flutter_example/silly-chat/models/lorebook.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/preset_notifier.dart';
@@ -46,6 +48,7 @@ void main() {
     );
     await container.read(presetsProvider.future);
     await container.read(settingsProvider.future);
+    await container.read(lorebooksProvider.future);
     await container.read(conversationsProvider.future);
   });
   tearDown(() async {
@@ -86,6 +89,93 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('slot editor rejects duplicate keys and saves a distinct slot', (
+    tester,
+  ) async {
+    await launch(
+      tester,
+      const PresetEditorPage(kind: CharacterKind.assistant),
+      size: const Size(1000, 900),
+    );
+    await tester.tap(key('add-lorebook-slot'));
+    await tester.pumpAndSettle();
+    await tester.enterText(key('entry-name'), '自定义世界书位置');
+    await tester.enterText(key('entry-slot-key'), 'before_character');
+    await tester.tap(key('save-entry'));
+    await tester.pumpAndSettle();
+    expect(find.text('插槽键已存在'), findsOneWidget);
+    expect(key('entry-content'), findsNothing);
+    await tester.enterText(key('entry-slot-key'), 'custom');
+    await tester.tap(key('save-entry'));
+    await tester.pumpAndSettle();
+    expect(find.text('世界书插槽 · custom'), findsOneWidget);
+    await tester.tap(key('save-preset'));
+    await waitFor(
+      tester,
+      () => container
+          .read(presetsProvider)
+          .requireValue
+          .items
+          .first
+          .entries
+          .whereType<LorebookSlotPromptEntry>()
+          .any((e) => e.slotKey == 'custom'),
+    );
+    final saved = await tester.runAsync(
+      () => repository.get(CharacterKind.assistant),
+    );
+    expect(
+      saved!.entries.whereType<LorebookSlotPromptEntry>().last.slotKey,
+      'custom',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'preview shows injected content, activation sources and skipped entries',
+    (tester) async {
+      final character =
+          (await tester.runAsync(() async {
+            final character = await container
+                .read(charactersProvider.notifier)
+                .createAssistant('甲');
+            final books = container.read(lorebooksProvider.notifier);
+            final book = await books.create('世界');
+            await books.createEntry(book.id, '规则', content: '世界内容');
+            await books.createEntry(
+              book.id,
+              '失效位置',
+              content: '不应插入',
+              position: SlotPosition('missing'),
+            );
+            await container
+                .read(settingsProvider.notifier)
+                .setGlobalLorebookIds([book.id]);
+            await container.read(charactersProvider.notifier).setLorebookIds(
+              character.id,
+              [book.id],
+            );
+            return character;
+          }))!;
+      await launch(
+        tester,
+        PresetEditorPage(
+          kind: CharacterKind.assistant,
+          characterId: character.id,
+        ),
+        size: const Size(1000, 900),
+      );
+      await tester.tap(find.byTooltip('预览消息'));
+      await tester.pumpAndSettle();
+      expect(find.text('世界内容'), findsOneWidget);
+      expect(find.textContaining('全局激活、角色绑定'), findsOneWidget);
+      expect(find.text('规则：始终激活'), findsOneWidget);
+      expect(find.textContaining('预设缺少或停用了插槽 missing'), findsOneWidget);
+      expect(find.text('不应插入'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'phone editor edits, reorders, toggles and saves a durable preset',
     (tester) async {
@@ -105,7 +195,7 @@ void main() {
         find.byType(ReorderableListView),
       );
       // 验证拖拽结束时的真实列表回调及其保存结果，避免依赖手势时序。
-      list.onReorder(2, 0);
+      list.onReorder(4, 0);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Switch).last);
       await tester.pumpAndSettle();
@@ -122,7 +212,13 @@ void main() {
               presetRepositoryProvider.future,
             )).get(CharacterKind.assistant),
           ))!;
-      expect(saved.entries.map((e) => e.name), ['后置提醒', '角色定义', '聊天历史']);
+      expect(saved.entries.map((e) => e.name), [
+        '后置提醒',
+        '世界书·角色前',
+        '角色定义',
+        '世界书·角色后',
+        '聊天历史',
+      ]);
       expect(saved.entries.last.enabled, isFalse);
       expect(
         (saved.entries.first as TextPromptEntry).content,

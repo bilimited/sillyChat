@@ -1,4 +1,5 @@
 import '../api/api_config.dart';
+import 'named_entity.dart';
 
 enum AppThemeMode { system, light, dark }
 
@@ -22,16 +23,18 @@ class ModelRef {
 }
 
 class AppSettings {
-  const AppSettings({
+  AppSettings({
     this.themeMode = AppThemeMode.system,
     this.defaultModel,
     this.quickModel,
     this.network = const ApiNetworkOptions(),
-  });
+    Iterable<String> globalLorebookIds = const [],
+  }) : globalLorebookIds = immutableIds(globalLorebookIds);
   final AppThemeMode themeMode;
   final ModelRef? defaultModel;
   final ModelRef? quickModel;
   final ApiNetworkOptions network;
+  final List<String> globalLorebookIds;
 
   ModelRef? modelFor(ModelPurpose purpose) => switch (purpose) {
     ModelPurpose.chat => defaultModel,
@@ -39,6 +42,7 @@ class AppSettings {
   };
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
     themeMode: AppThemeMode.values.byName(json['themeMode'] as String),
+    globalLorebookIds: (json['globalLorebookIds'] as List).cast<String>(),
     defaultModel:
         json['defaultModel'] == null
             ? null
@@ -59,6 +63,7 @@ class AppSettings {
     'defaultModel': defaultModel?.toJson(),
     'quickModel': quickModel?.toJson(),
     'network': network.toJson(),
+    'globalLorebookIds': globalLorebookIds,
   };
 
   AppSettings copyWith({
@@ -68,10 +73,12 @@ class AppSettings {
     bool clearDefaultModel = false,
     bool clearQuickModel = false,
     ApiNetworkOptions? network,
+    Iterable<String>? globalLorebookIds,
   }) => AppSettings(
     themeMode: themeMode ?? this.themeMode,
     defaultModel: clearDefaultModel ? null : defaultModel ?? this.defaultModel,
     quickModel: clearQuickModel ? null : quickModel ?? this.quickModel,
     network: network ?? this.network,
+    globalLorebookIds: globalLorebookIds ?? this.globalLorebookIds,
   );
 }

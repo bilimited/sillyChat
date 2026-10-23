@@ -11,13 +11,18 @@ import '../../repositories/attachment_repository.dart';
 import '../../widgets/image_attachment_picker.dart';
 import '../../models/conversation.dart';
 import '../../models/message.dart';
+import '../../models/lorebook.dart';
 import '../../notifiers/character_notifier.dart';
+import '../../notifiers/lorebook_context.dart';
+import '../../notifiers/lorebook_notifier.dart';
 import '../../notifiers/chat_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import '../../notifiers/chat_reply_state.dart';
 import '../../notifiers/conversation_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/chat_composer.dart';
+import '../../widgets/chat_info_panel.dart';
+import '../../widgets/input_autocomplete.dart';
 import '../../widgets/message_bubble.dart';
 import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
@@ -62,11 +67,14 @@ class ChatPage extends ConsumerStatefulWidget {
 
 class _ChatPageState extends ConsumerState<ChatPage> {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   late String? _conversationId = widget.conversationId;
   String? _selectedMessageId;
   String? _sendError;
   final _images = <ImageDraft>[];
+  final _pendingLorebookIds = <String>[];
+  bool _infoExpanded = false;
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
@@ -74,6 +82,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   @override
   void dispose() {
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -90,6 +99,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       return;
     final text = _input.text;
     final images = List<ImageDraft>.of(_images);
+    final lorebookIds = List<String>.of(_pendingLorebookIds);
     // 操作可以在页面离开后继续，不在异步间隙后访问 WidgetRef。
     final container = ProviderScope.containerOf(context, listen: false);
     var id = _conversationId;
@@ -135,12 +145,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           .sendAndReply(
             text,
             images: images,
+            lorebookIds: lorebookIds,
             approvedImageModelKey: approval.modelKey,
           );
       if (!mounted) return;
       _input.clear();
       setState(() {
         _images.clear();
+        _pendingLorebookIds.clear();
         _selectedMessageId = null;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -160,6 +172,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  String? _lorebookQuery(TextEditingValue value) {
+    if (!value.composing.isCollapsed ||
+        !value.selection.isCollapsed ||
+        value.selection.extentOffset != value.text.length ||
+        !RegExp(r'^#[^#\r\n]*$').hasMatch(value.text)) {
+      return null;
+    }
+    return value.text.substring(1).trim().toLowerCase();
   }
 
   Future<void> _pickImages() async {
@@ -457,6 +479,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final reply =
         id == null ? const ChatReplyState() : ref.watch(chatReplyProvider(id));
     final settings = ref.watch(settingsProvider);
+    final lorebooks = ref.watch(lorebooksProvider);
+    final booksById = {
+      for (final book in lorebooks.asData?.value.items ?? <Lorebook>[])
+        book.id: book,
+    };
     final conversation = snapshot?.asData?.value;
     final characterId =
         conversation is DirectConversation
@@ -467,6 +494,19 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         id == null ? character != null : conversation is DirectConversation;
     final missing =
         characterId != null && character == null && !characters.isLoading;
+    final sources = resolveLorebookSources(
+      globalIds: settings.asData?.value.globalLorebookIds ?? const [],
+      character: character,
+      conversation: conversation,
+    );
+    final sourcesUnavailable =
+        !settings.hasValue ||
+        settings.hasError ||
+        !characters.hasValue ||
+        characters.hasError ||
+        character == null;
+    final busy =
+        _sending || _pickingImages || reply.running || _changingMessage;
     Widget body;
     if (id != null && snapshot!.hasError) {
       body = _unavailable('会话无法读取，原文件已保留。', onRetry: _reload);
@@ -582,6 +622,31 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         top: false,
         child: Column(
           children: [
+            ChatInfoToggle(
+              expanded: _infoExpanded,
+              onPressed: () => setState(() => _infoExpanded = !_infoExpanded),
+            ),
+            Flexible(
+              flex: _infoExpanded ? 1 : 0,
+              fit: FlexFit.loose,
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                alignment: Alignment.topCenter,
+                child:
+                    !_infoExpanded
+                        ? const SizedBox.shrink()
+                        : ChatInfoPanel(
+                          sources: sources,
+                          sourcesUnavailable: sourcesUnavailable,
+                          onDeactivate:
+                              busy || conversation == null || sourcesUnavailable
+                                  ? null
+                                  : (bookId) => _changeMessage(
+                                    (chat) => chat.deactivateLorebook(bookId),
+                                  ),
+                        ),
+              ),
+            ),
             const ConversationIndexWarning(),
             if (missing && conversation != null)
               Padding(
@@ -636,20 +701,136 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                             ),
                           ],
                         ),
-                      ChatComposer(
+                      InputAutocomplete<Lorebook>(
                         controller: _input,
-                        enabled: ready && !characters.hasError,
-                        busy:
-                            _sending ||
-                            _pickingImages ||
-                            reply.running ||
-                            _changingMessage,
-                        images: _images,
-                        onAddImages: _pickImages,
-                        onRemoveImage:
-                            (index) => setState(() => _images.removeAt(index)),
-                        error: _sendError,
-                        onSend: () => _send(character),
+                        focusNode: _inputFocus,
+                        enabled: ready && !sourcesUnavailable && !busy,
+                        queryFor: _lorebookQuery,
+                        optionsFor:
+                            (query) =>
+                                lorebooks.isLoading || lorebooks.hasError
+                                    ? const <Lorebook>[]
+                                    : booksById.values.where(
+                                      (book) =>
+                                          !sources.containsKey(book.id) &&
+                                          !_pendingLorebookIds.contains(
+                                            book.id,
+                                          ) &&
+                                          book.name.toLowerCase().contains(
+                                            query,
+                                          ),
+                                    ),
+                        optionBuilder:
+                            (context, book) => Row(
+                              key: ValueKey('suggest-lorebook-${book.id}'),
+                              children: [
+                                const Icon(
+                                  Icons.auto_stories_outlined,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    book.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                        placeholderBuilder:
+                            (context) =>
+                                lorebooks.isLoading
+                                    ? const Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        ),
+                                        SizedBox(width: 12),
+                                        Text('正在加载世界书…'),
+                                      ],
+                                    )
+                                    : lorebooks.hasError
+                                    ? Row(
+                                      children: [
+                                        const Expanded(child: Text('世界书加载失败')),
+                                        TextButton(
+                                          onPressed:
+                                              () => ref.invalidate(
+                                                lorebooksProvider,
+                                              ),
+                                          child: const Text('重试'),
+                                        ),
+                                      ],
+                                    )
+                                    : Text(
+                                      lorebooks
+                                                  .asData
+                                                  ?.value
+                                                  .issues
+                                                  .isNotEmpty ??
+                                              false
+                                          ? '没有可选的匹配世界书，部分世界书无法读取。'
+                                          : '没有可选的匹配世界书',
+                                    ),
+                        onSelected: (book) {
+                          setState(() => _pendingLorebookIds.add(book.id));
+                          _input.clear();
+                        },
+                        child: ChatComposer(
+                          controller: _input,
+                          focusNode: _inputFocus,
+                          enabled: ready && !characters.hasError,
+                          busy: busy,
+                          references:
+                              _pendingLorebookIds.isEmpty
+                                  ? null
+                                  : Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final bookId
+                                            in _pendingLorebookIds)
+                                          InputChip(
+                                            key: ValueKey(
+                                              'pending-lorebook-$bookId',
+                                            ),
+                                            tooltip: '发送消息后激活',
+                                            label: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 200,
+                                              ),
+                                              child: Text(
+                                                '# ${booksById[bookId]?.name ?? "世界书不可用"}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            onDeleted:
+                                                busy
+                                                    ? null
+                                                    : () => setState(
+                                                      () => _pendingLorebookIds
+                                                          .remove(bookId),
+                                                    ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                          images: _images,
+                          onAddImages: _pickImages,
+                          onRemoveImage:
+                              (index) =>
+                                  setState(() => _images.removeAt(index)),
+                          error: _sendError,
+                          onSend: () => _send(character),
+                        ),
                       ),
                       if (ready)
                         Padding(

@@ -62,11 +62,11 @@ void main() {
   test('all entity modules persist separately and can be deleted', () async {
     await roundTrip(
       CharacterRepository(store),
-      const AssistantCharacter(id: 'same-id', name: '角色'),
+      AssistantCharacter(id: 'same-id', name: '角色'),
     );
     await roundTrip(
       LorebookRepository(store),
-      const Lorebook(id: 'same-id', name: '世界书'),
+      Lorebook(id: 'same-id', name: '世界书'),
     );
     await roundTrip(
       ConversationRepository(
@@ -97,8 +97,8 @@ void main() {
     () async {
       final repository = CharacterRepository(store);
       await Future.wait([
-        repository.save(const AssistantCharacter(id: 'one', name: '之前')),
-        repository.save(const AssistantCharacter(id: 'one', name: '之后')),
+        repository.save(AssistantCharacter(id: 'one', name: '之前')),
+        repository.save(AssistantCharacter(id: 'one', name: '之后')),
       ]);
       expect((await repository.get('one'))!.name, '之后');
 
@@ -115,7 +115,7 @@ void main() {
     'bad files are reported individually without changing their contents',
     () async {
       final repository = CharacterRepository(store);
-      await repository.save(const AssistantCharacter(id: 'good', name: '可读取'));
+      await repository.save(AssistantCharacter(id: 'good', name: '可读取'));
       final folder = Directory(p.join(directory.path, 'characters'));
       final broken = File(p.join(folder.path, 'broken.json'));
       await broken.writeAsString('{');
@@ -225,7 +225,7 @@ void main() {
       addTearDown(container.dispose);
       await CharacterRepository(
         store,
-      ).save(const AssistantCharacter(id: 'assistant', name: '助手'));
+      ).save(AssistantCharacter(id: 'assistant', name: '助手'));
       final notifier = container.read(conversationsProvider.notifier);
       final conversation = await notifier.createDirect(
         '会话',

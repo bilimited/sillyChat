@@ -15,7 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final time = DateTime(2026, 10, 22, 12, 34, 56);
-const assistant = AssistantCharacter(
+final assistant = AssistantCharacter(
   id: 'a',
   name: '助手',
   prompt: '保持 {{char}} 原文',
@@ -158,8 +158,8 @@ void main() {
         conversation: group,
         characters: {
           'a': character,
-          'b': const AssistantCharacter(id: 'b', name: '乙'),
-          'c': const AssistantCharacter(id: 'c', name: '丙'),
+          'b': AssistantCharacter(id: 'b', name: '乙'),
+          'c': AssistantCharacter(id: 'c', name: '丙'),
         },
         replyCharacterId: 'a',
         now: time,
@@ -297,9 +297,9 @@ void main() {
           (await store.read(
             'presets',
             assistantDefault.id,
-            supportedVersions: {2},
+            supportedVersions: {3},
           ))!['schemaVersion'],
-          2,
+          3,
         );
         expect(
           await store.ids('presets'),
@@ -335,7 +335,7 @@ void main() {
           (await notifier.resolve(CharacterKind.assistant)).toJson(),
           Preset.builtIn(CharacterKind.assistant).toJson(),
         );
-        expect(jsonDecode(await file.readAsString())['schemaVersion'], 2);
+        expect(jsonDecode(await file.readAsString())['schemaVersion'], 3);
       },
     );
 
@@ -349,16 +349,16 @@ void main() {
         });
         final repository = PresetRepository(store);
         final migrated = await repository.get(CharacterKind.assistant);
-        expect(migrated.entries, hasLength(2));
+        expect(migrated.entries, hasLength(4));
         expect((await store.read('presets', defaults.id))!['schemaVersion'], 1);
         await repository.save(migrated);
         expect(
           (await store.read(
             'presets',
             defaults.id,
-            supportedVersions: {2},
+            supportedVersions: {3},
           ))!['schemaVersion'],
-          2,
+          3,
         );
         expect(
           () => Preset.fromLegacyJson({'id': 'x', 'name': '旧', 'prompts': []}),
@@ -387,9 +387,9 @@ void main() {
           (await store.read(
             'settings',
             'app',
-            supportedVersions: {4},
+            supportedVersions: {5},
           ))!['schemaVersion'],
-          4,
+          5,
         );
       },
     );

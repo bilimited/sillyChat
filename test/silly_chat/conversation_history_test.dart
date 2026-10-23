@@ -143,7 +143,7 @@ void main() {
       String? selected;
       await launch(
         tester,
-        characters: const [
+        characters: [
           AssistantCharacter(id: 'a', name: '同名助手'),
           AssistantCharacter(id: 'b', name: '同名助手'),
         ],

@@ -125,11 +125,26 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     }
   }
 
-  Future<void> _edit([PromptEntry? entry]) async {
+  Future<void> _edit([PromptEntry? entry, bool slot = false]) async {
     final result = await showDialog<PromptEntry>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _EntryDialog(entry: entry),
+      builder:
+          (_) => _EntryDialog(
+            entry:
+                entry ??
+                (slot
+                    ? LorebookSlotPromptEntry(
+                      id: const Uuid().v4(),
+                      name: '世界书插槽',
+                      slotKey: '',
+                    )
+                    : null),
+            usedSlots: {
+              for (final item in _entries.whereType<LorebookSlotPromptEntry>())
+                if (item.id != entry?.id) item.slotKey,
+            },
+          ),
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -309,9 +324,13 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
                             ),
                             title: Text(entry.name),
                             subtitle: Text(
-                              entry is TextPromptEntry
-                                  ? '${entry.role.name} · ${entry.content}'
-                                  : '展开聊天历史，保留每条消息',
+                              switch (entry) {
+                                TextPromptEntry() =>
+                                  '${entry.role.name} · ${entry.content}',
+                                HistoryPromptEntry() => '展开聊天历史，保留每条消息',
+                                LorebookSlotPromptEntry() =>
+                                  '世界书插槽 · ${entry.slotKey}',
+                              },
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -381,6 +400,12 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
                                 label: const Text('添加提示词'),
                               ),
                               TextButton(
+                                key: const ValueKey('add-lorebook-slot'),
+                                onPressed:
+                                    _saving ? null : () => _edit(null, true),
+                                child: const Text('添加世界书插槽'),
+                              ),
+                              TextButton(
                                 onPressed:
                                     _saving ||
                                             _entries.any(
@@ -411,8 +436,9 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
 }
 
 class _EntryDialog extends StatefulWidget {
-  const _EntryDialog({this.entry});
+  const _EntryDialog({this.entry, this.usedSlots = const {}});
   final PromptEntry? entry;
+  final Set<String> usedSlots;
   @override
   State<_EntryDialog> createState() => _EntryDialogState();
 }
@@ -430,16 +456,27 @@ class _EntryDialogState extends State<_EntryDialog> {
     TextPromptEntry(:final role) => role,
     _ => PromptRole.system,
   };
+  late final _slotKey = TextEditingController(
+    text: switch (widget.entry) {
+      LorebookSlotPromptEntry(:final slotKey) => slotKey,
+      _ => '',
+    },
+  );
   @override
   void dispose() {
     _name.dispose();
     _content.dispose();
+    _slotKey.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.entry is HistoryPromptEntry ? '编辑历史条目' : '编辑提示词'),
+    title: Text(switch (widget.entry) {
+      HistoryPromptEntry() => '编辑历史条目',
+      LorebookSlotPromptEntry() => '编辑世界书插槽',
+      _ => '编辑提示词',
+    }),
     content: SizedBox(
       width: 560,
       child: SingleChildScrollView(
@@ -456,7 +493,19 @@ class _EntryDialogState extends State<_EntryDialog> {
                     (value) =>
                         value == null || value.trim().isEmpty ? '请输入名称' : null,
               ),
-              if (widget.entry is! HistoryPromptEntry) ...[
+              if (widget.entry is LorebookSlotPromptEntry)
+                TextFormField(
+                  key: const ValueKey('entry-slot-key'),
+                  controller: _slotKey,
+                  decoration: const InputDecoration(labelText: '插槽键'),
+                  validator: (value) {
+                    final key = value?.trim() ?? '';
+                    if (key.isEmpty) return '请输入插槽键';
+                    if (widget.usedSlots.contains(key)) return '插槽键已存在';
+                    return null;
+                  },
+                ),
+              if (widget.entry == null || widget.entry is TextPromptEntry) ...[
                 DropdownButtonFormField<PromptRole>(
                   initialValue: _role,
                   decoration: const InputDecoration(labelText: '消息角色'),
@@ -493,18 +542,20 @@ class _EntryDialogState extends State<_EntryDialog> {
         onPressed: () {
           if (!_form.currentState!.validate()) return;
           final entry = widget.entry;
-          Navigator.pop(
-            context,
-            entry is HistoryPromptEntry
-                ? entry.copyWith(name: _name.text.trim())
-                : TextPromptEntry(
-                  id: entry?.id ?? const Uuid().v4(),
-                  name: _name.text.trim(),
-                  enabled: entry?.enabled ?? true,
-                  role: _role,
-                  content: _content.text,
-                ),
-          );
+          Navigator.pop(context, switch (entry) {
+            HistoryPromptEntry() => entry.copyWith(name: _name.text.trim()),
+            LorebookSlotPromptEntry() => entry.copyWith(
+              name: _name.text.trim(),
+              slotKey: _slotKey.text.trim(),
+            ),
+            _ => TextPromptEntry(
+              id: entry?.id ?? const Uuid().v4(),
+              name: _name.text.trim(),
+              enabled: entry?.enabled ?? true,
+              role: _role,
+              content: _content.text,
+            ),
+          });
         },
         child: const Text('确定'),
       ),

@@ -32,6 +32,13 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setThemeMode(AppThemeMode mode) =>
       _change((settings) => settings.copyWith(themeMode: mode));
 
+  Future<void> setGlobalLorebookIds(Iterable<String> ids) {
+    final snapshot = List<String>.of(ids);
+    return _change(
+      (settings) => settings.copyWith(globalLorebookIds: snapshot),
+    );
+  }
+
   Future<void> setModel(ModelPurpose purpose, ModelRef? model) => _change(
     (settings) => switch (purpose) {
       ModelPurpose.chat => settings.copyWith(

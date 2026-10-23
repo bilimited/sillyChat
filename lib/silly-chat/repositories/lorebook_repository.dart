@@ -14,5 +14,20 @@ class LorebookRepository extends EntityRepository<Lorebook> {
   LorebookRepository(JsonFileStore store) : super(store, 'lorebooks');
 
   @override
-  Lorebook decode(Map<String, dynamic> json) => Lorebook.fromJson(json);
+  int get schemaVersion => 2;
+  @override
+  Set<int> get supportedVersions => const {1, 2};
+
+  @override
+  Lorebook decode(Map<String, dynamic> json) {
+    if (json['schemaVersion'] == 1) {
+      if (json.keys.any(
+        (key) => !{'schemaVersion', 'id', 'name'}.contains(key),
+      )) {
+        throw const FormatException('不支持的 v1 世界书字段');
+      }
+      return Lorebook.fromJson({...json, 'entries': <dynamic>[]});
+    }
+    return Lorebook.fromJson(json);
+  }
 }

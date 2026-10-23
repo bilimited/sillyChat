@@ -27,6 +27,12 @@ sealed class PromptEntry {
           name: json['name'] as String,
           enabled: json['enabled'] as bool,
         ),
+        'lorebookSlot' => LorebookSlotPromptEntry(
+          id: json['id'] as String,
+          name: json['name'] as String,
+          enabled: json['enabled'] as bool,
+          slotKey: json['slotKey'] as String,
+        ),
         _ => throw FormatException('未知提示词条目类型: ${json['type']}'),
       };
 
@@ -88,6 +94,36 @@ final class HistoryPromptEntry extends PromptEntry {
       );
 }
 
+final class LorebookSlotPromptEntry extends PromptEntry {
+  const LorebookSlotPromptEntry({
+    required super.id,
+    required super.name,
+    super.enabled,
+    required this.slotKey,
+  });
+  final String slotKey;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    ...super.toJson(),
+    'type': 'lorebookSlot',
+    'slotKey': slotKey,
+  };
+
+  @override
+  LorebookSlotPromptEntry copyWith({
+    String? id,
+    String? name,
+    bool? enabled,
+    String? slotKey,
+  }) => LorebookSlotPromptEntry(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    enabled: enabled ?? this.enabled,
+    slotKey: slotKey ?? this.slotKey,
+  );
+}
+
 class Preset extends NamedEntity {
   Preset({
     required super.id,
@@ -103,6 +139,11 @@ class Preset extends NamedEntity {
     }
     if (this.entries.whereType<HistoryPromptEntry>().length > 1) {
       throw const FormatException('每个预设最多包含一个聊天历史条目');
+    }
+    final slots = this.entries.whereType<LorebookSlotPromptEntry>().toList();
+    if (slots.any((e) => e.slotKey.trim().isEmpty) ||
+        slots.map((e) => e.slotKey).toSet().length != slots.length) {
+      throw const FormatException('世界书插槽键不能为空或重复');
     }
   }
   final List<PromptEntry> entries;
@@ -133,6 +174,11 @@ class Preset extends NamedEntity {
     id: 'builtin_${kind.name}',
     name: kind == CharacterKind.assistant ? '内置助手预设' : '内置完整角色预设',
     entries: [
+      const LorebookSlotPromptEntry(
+        id: 'lore_before_character',
+        name: '世界书·角色前',
+        slotKey: 'before_character',
+      ),
       TextPromptEntry(
         id: 'character',
         name: '角色定义',
@@ -140,6 +186,11 @@ class Preset extends NamedEntity {
             kind == CharacterKind.assistant
                 ? '{{prompt}}'
                 : '你是 {{char}}。\n\n{{brief}}\n\n{{prompt}}',
+      ),
+      const LorebookSlotPromptEntry(
+        id: 'lore_after_character',
+        name: '世界书·角色后',
+        slotKey: 'after_character',
       ),
       if (kind == CharacterKind.roleplay)
         const TextPromptEntry(

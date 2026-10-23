@@ -10,9 +10,11 @@ sealed class Conversation extends NamedEntity {
     required DateTime createdAt,
     required DateTime updatedAt,
     Iterable<Message> messages = const [],
+    Iterable<String> lorebookIds = const [],
   }) : createdAt = createdAt.toUtc(),
        updatedAt = updatedAt.toUtc(),
-       messages = List.unmodifiable(messages) {
+       messages = List.unmodifiable(messages),
+       lorebookIds = immutableIds(lorebookIds) {
     if (id.trim().isEmpty) throw const FormatException('会话 ID 不能为空');
     if (this.messages.map((message) => message.id).toSet().length !=
         this.messages.length) {
@@ -23,6 +25,7 @@ sealed class Conversation extends NamedEntity {
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<Message> messages;
+  final List<String> lorebookIds;
 
   ConversationMode get mode;
   List<String> get characterIds;
@@ -31,6 +34,7 @@ sealed class Conversation extends NamedEntity {
     String? name,
     DateTime? updatedAt,
     Iterable<Message>? messages,
+    Iterable<String>? lorebookIds,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -46,6 +50,7 @@ sealed class Conversation extends NamedEntity {
         createdAt: createdAt,
         updatedAt: updatedAt,
         messages: messages,
+        lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         characterId: json['characterId'] as String,
       ),
       'group' => GroupConversation(
@@ -54,6 +59,7 @@ sealed class Conversation extends NamedEntity {
         createdAt: createdAt,
         updatedAt: updatedAt,
         messages: messages,
+        lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         memberCharacterIds: (json['memberCharacterIds'] as List).cast<String>(),
       ),
       _ => throw FormatException('未知会话模式: ${json['mode']}'),
@@ -67,6 +73,7 @@ sealed class Conversation extends NamedEntity {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'messages': messages.map((message) => message.toJson()).toList(),
+    'lorebookIds': lorebookIds,
   };
 }
 
@@ -77,6 +84,7 @@ final class DirectConversation extends Conversation {
     required super.createdAt,
     required super.updatedAt,
     super.messages,
+    super.lorebookIds,
     required this.characterId,
   }) {
     if (characterId.trim().isEmpty) throw const FormatException('对话角色 ID 不能为空');
@@ -94,12 +102,14 @@ final class DirectConversation extends Conversation {
     String? name,
     DateTime? updatedAt,
     Iterable<Message>? messages,
+    Iterable<String>? lorebookIds,
   }) => DirectConversation(
     id: id,
     name: name ?? this.name,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     messages: messages ?? this.messages,
+    lorebookIds: lorebookIds ?? this.lorebookIds,
     characterId: characterId,
   );
 
@@ -117,6 +127,7 @@ final class GroupConversation extends Conversation {
     required super.createdAt,
     required super.updatedAt,
     super.messages,
+    super.lorebookIds,
     required Iterable<String> memberCharacterIds,
   }) : memberCharacterIds = List.unmodifiable(memberCharacterIds) {
     if (this.memberCharacterIds.any((id) => id.trim().isEmpty) ||
@@ -138,6 +149,7 @@ final class GroupConversation extends Conversation {
     String? name,
     DateTime? updatedAt,
     Iterable<Message>? messages,
+    Iterable<String>? lorebookIds,
     Iterable<String>? memberCharacterIds,
   }) => GroupConversation(
     id: id,
@@ -145,6 +157,7 @@ final class GroupConversation extends Conversation {
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     messages: messages ?? this.messages,
+    lorebookIds: lorebookIds ?? this.lorebookIds,
     memberCharacterIds: memberCharacterIds ?? this.memberCharacterIds,
   );
 

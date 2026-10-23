@@ -9,6 +9,7 @@ import '../../repositories/attachment_repository.dart';
 import '../../widgets/image_attachment_picker.dart';
 import 'avatar_crop_page.dart';
 import '../../widgets/character_avatar.dart';
+import '../../widgets/character_lorebook_card.dart';
 import '../../notifiers/character_notifier.dart';
 
 class CharacterEditorPage extends ConsumerStatefulWidget {
@@ -29,6 +30,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   late final TextEditingController _prompt;
   late final TextEditingController _brief;
   late final List<CharacterRelation> _relations;
+  late List<String> _lorebookIds;
   bool _saving = false;
   bool _pickingAvatar = false;
   ImageDraft? _avatarDraft;
@@ -50,6 +52,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     );
     _relations =
         original is RoleplayCharacter ? List.of(original.relations) : [];
+    _lorebookIds = List.of(original?.lorebookIds ?? []);
     for (final controller in [_name, _prompt, _brief]) {
       controller.addListener(_changed);
     }
@@ -68,6 +71,10 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         _name.text != (original?.name ?? '') ||
         _prompt.text != (original?.prompt ?? '') ||
         _brief.text != (original is RoleplayCharacter ? original.brief : '') ||
+        _lorebookIds.length != (original?.lorebookIds.length ?? 0) ||
+        _lorebookIds.indexed.any(
+          (entry) => entry.$2 != original!.lorebookIds[entry.$1],
+        ) ||
         _relations.length != originalRelations.length ||
         _relations.indexed.any((entry) {
           final previous = originalRelations[entry.$1];
@@ -144,12 +151,14 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                   prompt: _prompt.text,
                   brief: _brief.text,
                   relations: _relations,
+                  lorebookIds: _lorebookIds,
                 )
                 : original.copyWith(
                   name: name,
                   prompt: _prompt.text,
                   avatarId: avatarId,
                   clearAvatar: _removeAvatar,
+                  lorebookIds: _lorebookIds,
                 );
         await notifier.save(saved);
       } else if (_isRoleplay) {
@@ -159,12 +168,14 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           avatarId: avatarId,
           brief: _brief.text,
           relations: _relations,
+          lorebookIds: _lorebookIds,
         );
       } else {
         saved = await notifier.createAssistant(
           name,
           prompt: _prompt.text,
           avatarId: avatarId,
+          lorebookIds: _lorebookIds,
         );
       }
       if (mounted) _finish(saved);
@@ -405,6 +416,14 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                                 ? '描述人物的身份、性格与说话方式…'
                                 : '描述助手的职责、风格与回答要求…',
                       ),
+                    ),
+                    const SizedBox(height: 24),
+                    CharacterLorebookCard(
+                      ids: _lorebookIds,
+                      onChanged:
+                          _saving
+                              ? null
+                              : (ids) => setState(() => _lorebookIds = ids),
                     ),
                     if (_isRoleplay) ...[
                       const SizedBox(height: 24),

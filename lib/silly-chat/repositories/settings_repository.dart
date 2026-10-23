@@ -18,11 +18,16 @@ class SettingsRepository {
     final json = await store.read(
       'settings',
       'app',
-      supportedVersions: const {1, 2, 3, 4},
+      supportedVersions: const {1, 2, 3, 4, 5},
     );
-    return json == null ? const AppSettings() : AppSettings.fromJson(json);
+    if (json == null) return AppSettings();
+    return AppSettings.fromJson(
+      json['schemaVersion'] == 5
+          ? json
+          : {...json, 'globalLorebookIds': <String>[]},
+    );
   }
 
   Future<void> save(AppSettings settings) =>
-      store.write('settings', 'app', settings.toJson(), schemaVersion: 4);
+      store.write('settings', 'app', settings.toJson(), schemaVersion: 5);
 }

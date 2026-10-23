@@ -7,3 +7,13 @@ abstract class NamedEntity {
 
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
 }
+
+/// 引用列表保留顺序，拒绝空值和重复值，并与调用方的可变列表隔离。
+List<String> immutableIds(Iterable<String> ids) {
+  final result = List<String>.unmodifiable(ids);
+  if (result.any((id) => id.trim().isEmpty) ||
+      result.toSet().length != result.length) {
+    throw const FormatException('引用 ID 不能为空或重复');
+  }
+  return result;
+}

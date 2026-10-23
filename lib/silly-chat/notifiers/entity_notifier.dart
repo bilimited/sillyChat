@@ -37,6 +37,16 @@ abstract class EntityNotifier<T extends NamedEntity>
   }
 
   Future<void> save(T entity) => _change((repo) => repo.save(entity));
+
+  /// 在模块修改队列内读取最新实体，避免连续条目编辑互相覆盖。
+  Future<void> changeEntity(String id, T Function(T) change) =>
+      _change((repo) async {
+        final current = await repo.get(id);
+        if (current == null) throw StateError('实体不存在: $id');
+        final next = change(current);
+        if (next.id != id) throw ArgumentError('不能修改实体 ID');
+        await repo.save(next);
+      });
   Future<void> delete(String id) => _change((repo) => repo.delete(id));
   Future<void> reload() => _change((_) async {}, recover: true);
 }

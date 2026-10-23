@@ -232,7 +232,7 @@ void main() {
           ),
         ],
       );
-      const character = AssistantCharacter(id: 'role', name: 'role');
+      final character = AssistantCharacter(id: 'role', name: 'role');
       final request = buildChatContext(
         conversation: conversation,
         characters: {'role': character},
@@ -277,7 +277,7 @@ void main() {
   );
 
   test(
-    'v3 conversations explicitly load with no attachments and save as v4',
+    'v3 conversations explicitly load with no attachments and save as v5',
     () async {
       final now = DateTime.now();
       final conversation = DirectConversation(
@@ -317,7 +317,7 @@ void main() {
           p.join(directory.path, 'conversations', 'old.json'),
         ).readAsString(),
       );
-      expect(json['schemaVersion'], 4);
+      expect(json['schemaVersion'], 5);
     },
   );
 }

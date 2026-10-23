@@ -10,6 +10,9 @@ import 'package:flutter_example/silly-chat/notifiers/provider_notifier.dart';
 import 'package:flutter_example/silly-chat/storage/credential_store.dart';
 import 'settings_test_support.dart';
 import 'package:flutter_example/silly-chat/models/preset.dart';
+import 'package:flutter_example/silly-chat/models/lorebook.dart';
+import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/preset_notifier.dart';
 import 'dart:typed_data';
 
@@ -51,7 +54,7 @@ void main() {
   late _Repository repository;
   late String id;
   late ProviderSubscription<AsyncValue<Conversation?>> chatSubscription;
-  final character = const AssistantCharacter(
+  final character = AssistantCharacter(
     id: 'assistant',
     name: '助手',
     prompt: '角色提示词',
@@ -118,6 +121,148 @@ void main() {
     container.dispose();
     await directory.delete(recursive: true);
   });
+
+  test(
+    'pending lorebooks commit with the message and affect its first reply',
+    () async {
+      final books = container.read(lorebooksProvider.notifier);
+      final book = await books.create('待激活');
+      await books.createEntry(book.id, '设定', content: '新世界设定');
+      final chat = container.read(chatProvider(id).notifier);
+      repository.failSave = true;
+      await expectLater(
+        chat.sendAndReply('问题', lorebookIds: [book.id]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        container.read(chatProvider(id)).requireValue!.lorebookIds,
+        isEmpty,
+      );
+      expect((await repository.get(id))!.messages, isEmpty);
+      expect(adapter.requests, isEmpty);
+      repository.failSave = false;
+      await chat.sendAndReply('问题', lorebookIds: [book.id, book.id]);
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final saved = (await repository.get(id))!;
+      expect(saved.lorebookIds, [book.id]);
+      expect(saved.messages.map((m) => m.content), ['问题', '自动回复']);
+      expect(
+        ((adapter.requests.single.data as Map)['messages'] as List).map(
+          (m) => m['content'],
+        ),
+        ['新世界设定', '角色提示词', '问题'],
+      );
+      await books.delete(book.id);
+      await expectLater(
+        chat.sendAndReply('不能提交', lorebookIds: [book.id]),
+        throwsFormatException,
+      );
+      expect((await repository.get(id))!.messages, hasLength(2));
+      expect(adapter.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'chat deactivation preserves inherited sources and other references',
+    () async {
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.setLorebookIds(['global', 'bound', 'local', 'missing']);
+      await container.read(settingsProvider.notifier).setGlobalLorebookIds([
+        'global',
+      ]);
+      await container.read(charactersProvider.notifier).setLorebookIds(
+        character.id,
+        ['bound'],
+      );
+      await expectLater(chat.deactivateLorebook('global'), throwsStateError);
+      await expectLater(chat.deactivateLorebook('bound'), throwsStateError);
+      await Future.wait([
+        chat.deactivateLorebook('local'),
+        chat.deactivateLorebook('missing'),
+      ]);
+      expect((await repository.get(id))!.lorebookIds, ['global', 'bound']);
+    },
+  );
+
+  test(
+    'generation and regeneration send the union of lorebooks at the requested positions',
+    () async {
+      final books = container.read(lorebooksProvider.notifier);
+      final shared = await books.create('共享');
+      final bound = await books.create('角色绑定');
+      final local = await books.create('聊天激活');
+      await books.createEntry(shared.id, '共享条目', content: '共享 {{char}}');
+      await books.createEntry(
+        bound.id,
+        '角色条目',
+        content: '角色世界',
+        position: SlotPosition('after_character'),
+      );
+      final tail = await books.createEntry(
+        local.id,
+        '深度条目',
+        content: '聊天世界',
+        position: HistoryDepthPosition(0),
+      );
+      await container.read(settingsProvider.notifier).setGlobalLorebookIds([
+        shared.id,
+      ]);
+      await container.read(charactersProvider.notifier).setLorebookIds(
+        character.id,
+        [shared.id, bound.id],
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.setLorebookIds([shared.id, local.id]);
+      await chat.sendAndReply('问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final request = adapter.requests.single.data as Map;
+      expect((request['messages'] as List).map((m) => m['content']), [
+        '共享 {{char}}',
+        '角色提示词',
+        '角色世界',
+        '问题',
+        '聊天世界',
+      ]);
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.map((m) => m.content), ['问题', '自动回复']);
+      await books.saveEntry(local.id, tail.copyWith(content: '更新世界'));
+      await chat.send('不应进入重生成上下文');
+      await chat.generateReply(regenerateMessageId: saved.messages.last.id);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(
+        ((adapter.requests.last.data as Map)['messages'] as List).map(
+          (m) => m['content'],
+        ),
+        ['共享 {{char}}', '角色提示词', '角色世界', '问题', '更新世界'],
+      );
+    },
+  );
+
+  test(
+    'a referenced corrupt lorebook prevents API calls and preserves the sent message and file',
+    () async {
+      final store = await container.read(jsonFileStoreProvider.future);
+      await store.write('lorebooks', 'bad', {
+        'id': 'bad',
+        'name': '损坏',
+      }, schemaVersion: 99);
+      final file = File('${directory.path}/lorebooks/bad.json');
+      final original = await file.readAsString();
+      await container.read(settingsProvider.notifier).setGlobalLorebookIds([
+        'bad',
+      ]);
+      await container.read(chatProvider(id).notifier).sendAndReply('保留问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(
+        container.read(chatReplyProvider(id)).error,
+        contains('激活的世界书无法读取'),
+      );
+      expect(adapter.requests, isEmpty);
+      expect((await repository.get(id))!.messages.single.content, '保留问题');
+      expect(await file.readAsString(), original);
+    },
+  );
 
   test(
     'image-only send stores references and sends image bytes to the model',

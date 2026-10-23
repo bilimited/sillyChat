@@ -280,7 +280,7 @@ void main() {
       final repo = repository();
       await CharacterRepository(
         store,
-      ).save(const AssistantCharacter(id: 'assistant', name: '助手'));
+      ).save(AssistantCharacter(id: 'assistant', name: '助手'));
       final container = ProviderContainer(
         overrides: [
           conversationRepositoryProvider.overrideWith((ref) async => repo),

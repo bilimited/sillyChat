@@ -3,6 +3,27 @@ import '../models/character.dart';
 import '../models/conversation.dart';
 import '../models/message.dart';
 import '../models/preset.dart';
+import '../models/lorebook.dart';
+import '../models/lorebook_evaluation.dart';
+
+class ChatContextResult {
+  ChatContextResult({
+    required Iterable<api.ChatMessage> messages,
+    Iterable<LorebookDiagnostic> diagnostics = const [],
+    Map<String, Set<LorebookActivationSource>> lorebookSources = const {},
+    Iterable<ResolvedLorebookEntry> lorebookEntries = const [],
+  }) : messages = List.unmodifiable(messages),
+       diagnostics = List.unmodifiable(diagnostics),
+       lorebookEntries = List.unmodifiable(lorebookEntries),
+       lorebookSources = Map.unmodifiable({
+         for (final source in lorebookSources.entries)
+           source.key: Set<LorebookActivationSource>.unmodifiable(source.value),
+       });
+  final List<api.ChatMessage> messages;
+  final List<LorebookDiagnostic> diagnostics;
+  final List<ResolvedLorebookEntry> lorebookEntries;
+  final Map<String, Set<LorebookActivationSource>> lorebookSources;
+}
 
 const promptVariables = <String, String>{
   'char': '回复角色名称',
@@ -32,16 +53,12 @@ const promptVariables = <String, String>{
   return (text: text, unknownVariables: Set.unmodifiable(unknown));
 }
 
-/// 构造本次回复的文本请求快照；不执行请求，不改变会话或角色。
-/// 按预设顺序展开，不合并消息或修改历史正文。
-List<api.ChatMessage> buildChatContext({
+/// 筛选和插入共用同一套目标角色、重生成截断及完整版本选择规则。
+({Character target, List<Message> history}) selectChatHistory({
   required Conversation conversation,
   required Map<String, Character> characters,
   String? replyCharacterId,
   String? regenerateMessageId,
-  Preset? preset,
-  DateTime? now,
-  api.ChatPart Function(String id)? imageForId,
 }) {
   var history = conversation.messages;
   String? targetId = replyCharacterId;
@@ -68,6 +85,59 @@ List<api.ChatMessage> buildChatContext({
   if (target == null || target.id != targetId)
     throw StateError('回复角色不存在: $targetId');
 
+  return (
+    target: target,
+    history: List.unmodifiable([
+      for (final message in history)
+        if (message.activeVersion.state == MessageVersionState.complete)
+          message,
+    ]),
+  );
+}
+
+/// 兼容不需要世界书诊断的文本/图片预检查调用。
+List<api.ChatMessage> buildChatContext({
+  required Conversation conversation,
+  required Map<String, Character> characters,
+  String? replyCharacterId,
+  String? regenerateMessageId,
+  Preset? preset,
+  DateTime? now,
+  api.ChatPart Function(String id)? imageForId,
+  Iterable<ResolvedLorebookEntry> lorebookEntries = const [],
+}) =>
+    buildChatContextResult(
+      conversation: conversation,
+      characters: characters,
+      replyCharacterId: replyCharacterId,
+      regenerateMessageId: regenerateMessageId,
+      preset: preset,
+      now: now,
+      imageForId: imageForId,
+      lorebookEntries: lorebookEntries,
+    ).messages;
+
+/// 按预设顺序展开，不合并消息或修改历史正文。所有深度基于未注入的历史。
+ChatContextResult buildChatContextResult({
+  required Conversation conversation,
+  required Map<String, Character> characters,
+  String? replyCharacterId,
+  String? regenerateMessageId,
+  Preset? preset,
+  DateTime? now,
+  api.ChatPart Function(String id)? imageForId,
+  Iterable<ResolvedLorebookEntry> lorebookEntries = const [],
+}) {
+  final selected = selectChatHistory(
+    conversation: conversation,
+    characters: characters,
+    replyCharacterId: replyCharacterId,
+    regenerateMessageId: regenerateMessageId,
+  );
+  final target = selected.target;
+  final targetId = target.id;
+  final history = selected.history;
+
   final group = conversation is GroupConversation;
   String nameOf(MessageSender sender) => switch (sender) {
     UserSender(:final userId) =>
@@ -77,28 +147,26 @@ List<api.ChatMessage> buildChatContext({
   };
   final historyMessages = [
     for (final message in history)
-      if (message.activeVersion.state == MessageVersionState.complete)
-        api.ChatMessage(
-          role:
-              message.sender is CharacterSender &&
-                      (message.sender as CharacterSender).characterId ==
-                          targetId
-                  ? api.ChatRole.assistant
-                  : api.ChatRole.user,
-          parts: [
-            if (message.content.isNotEmpty)
-              api.TextPart(
-                group
-                    ? '[${nameOf(message.sender)} | ${switch (message.sender) {
-                      UserSender(:final userId) => userId,
-                      CharacterSender(:final characterId) => characterId,
-                    }}]\n${message.content}'
-                    : message.content,
-              ),
-            for (final id in message.activeVersion.attachmentIds)
-              imageForId?.call(id) ?? api.TextPart('[图片：$id]'),
-          ],
-        ),
+      api.ChatMessage(
+        role:
+            message.sender is CharacterSender &&
+                    (message.sender as CharacterSender).characterId == targetId
+                ? api.ChatRole.assistant
+                : api.ChatRole.user,
+        parts: [
+          if (message.content.isNotEmpty)
+            api.TextPart(
+              group
+                  ? '[${nameOf(message.sender)} | ${switch (message.sender) {
+                    UserSender(:final userId) => userId,
+                    CharacterSender(:final characterId) => characterId,
+                  }}]\n${message.content}'
+                  : message.content,
+            ),
+          for (final id in message.activeVersion.attachmentIds)
+            imageForId?.call(id) ?? api.TextPart('[图片：$id]'),
+        ],
+      ),
   ];
   final time = (now ?? DateTime.now()).toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
@@ -129,11 +197,63 @@ List<api.ChatMessage> buildChatContext({
         '这是群聊。只以 ${target.name}（角色 ID：${target.id}）的身份发言，不代替其他成员回复。',
       ),
   ];
-  for (final entry in (preset ?? Preset.builtIn(target.kind)).entries) {
+  final prompts = (preset ?? Preset.builtIn(target.kind)).entries;
+  final slots = <String, List<api.ChatMessage>>{};
+  final depths = <int, List<api.ChatMessage>>{};
+  final diagnostics = <LorebookDiagnostic>[];
+  final entries = List<ResolvedLorebookEntry>.unmodifiable(lorebookEntries);
+  for (final resolved in entries) {
+    final entry = resolved.entry;
+    if (!entry.enabled) continue;
+    String? issue;
+    final message = api.ChatMessage.text(switch (entry.role) {
+      PromptRole.system => api.ChatRole.system,
+      PromptRole.user => api.ChatRole.user,
+      PromptRole.assistant => api.ChatRole.assistant,
+    }, entry.content);
+    if (entry.content.trim().isEmpty) {
+      issue = '条目正文为空，已跳过';
+    } else {
+      switch (entry.position) {
+        case SlotPosition(:final slotKey):
+          if (prompts.whereType<LorebookSlotPromptEntry>().any(
+            (p) => p.enabled && p.slotKey == slotKey,
+          )) {
+            slots.putIfAbsent(slotKey, () => []).add(message);
+          } else {
+            issue = '预设缺少或停用了插槽 $slotKey，已跳过';
+          }
+        case HistoryDepthPosition(:final depth):
+          if (prompts.any((p) => p is HistoryPromptEntry && p.enabled)) {
+            final index =
+                depth >= historyMessages.length
+                    ? 0
+                    : historyMessages.length - depth;
+            depths.putIfAbsent(index, () => []).add(message);
+          } else {
+            issue = '预设未展开聊天历史，深度条目已跳过';
+          }
+      }
+    }
+    if (issue != null)
+      diagnostics.add(
+        LorebookDiagnostic(
+          lorebookId: resolved.lorebookId,
+          entryId: entry.id,
+          reason: issue,
+        ),
+      );
+  }
+  for (final entry in prompts) {
     if (!entry.enabled) continue;
     switch (entry) {
       case HistoryPromptEntry():
-        messages.addAll(historyMessages);
+        for (var i = 0; i <= historyMessages.length; i++) {
+          messages.addAll(depths[i] ?? const []);
+          if (i < historyMessages.length) messages.add(historyMessages[i]);
+        }
+      case LorebookSlotPromptEntry(:final slotKey):
+        messages.addAll(slots[slotKey] ?? const []);
       case TextPromptEntry():
         final text = renderPromptText(entry.content, variables).text;
         if (text.trim().isNotEmpty)
@@ -146,5 +266,9 @@ List<api.ChatMessage> buildChatContext({
           );
     }
   }
-  return List.unmodifiable(messages);
+  return ChatContextResult(
+    messages: messages,
+    diagnostics: diagnostics,
+    lorebookEntries: entries,
+  );
 }

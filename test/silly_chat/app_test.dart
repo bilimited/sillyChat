@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_example/silly-chat/app.dart';
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/repositories/character_repository.dart';
 import 'package:flutter_example/silly-chat/storage/json_file_store.dart';
@@ -55,6 +56,7 @@ void main() {
         await repository.save(character);
       }
       await container.read(charactersProvider.future);
+      await container.read(lorebooksProvider.future);
       await container.read(conversationsProvider.future);
     });
     await tester.pumpWidget(
@@ -173,7 +175,7 @@ void main() {
     tester,
   ) async {
     await launch(tester, [
-      const AssistantCharacter(id: 'assistant', name: '通用助手'),
+      AssistantCharacter(id: 'assistant', name: '通用助手'),
       RoleplayCharacter(
         id: 'role',
         name: '月白',
@@ -253,6 +255,17 @@ void main() {
       () => find.text('保存失败，修改已保留，请重试').evaluate().isNotEmpty,
     );
     expect(find.text('保存失败，修改已保留，请重试'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('character-name')),
+      -200,
+      scrollable:
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('character-editor-form')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+    );
     expect(
       tester
           .widget<TextFormField>(find.byKey(const ValueKey('character-name')))

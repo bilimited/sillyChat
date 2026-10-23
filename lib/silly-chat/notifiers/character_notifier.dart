@@ -38,6 +38,14 @@ final roleplayCharactersProvider =
     });
 
 class CharacterNotifier extends EntityNotifier<Character> {
+  Future<void> setLorebookIds(String id, Iterable<String> ids) {
+    final snapshot = List<String>.of(ids);
+    return changeEntity(
+      id,
+      (character) => character.copyWith(lorebookIds: snapshot),
+    );
+  }
+
   @override
   Future<CharacterRepository> get repository =>
       ref.watch(characterRepositoryProvider.future);
@@ -46,12 +54,14 @@ class CharacterNotifier extends EntityNotifier<Character> {
     String name, {
     String? avatarId,
     String prompt = '',
+    Iterable<String> lorebookIds = const [],
   }) async {
     final character = AssistantCharacter(
       id: const Uuid().v4(),
       name: name,
       avatarId: avatarId,
       prompt: prompt,
+      lorebookIds: lorebookIds,
     );
     await save(character);
     return character;
@@ -63,6 +73,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
     String prompt = '',
     String brief = '',
     Iterable<CharacterRelation> relations = const [],
+    Iterable<String> lorebookIds = const [],
   }) async {
     final character = RoleplayCharacter(
       id: const Uuid().v4(),
@@ -71,6 +82,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
       prompt: prompt,
       brief: brief,
       relations: relations,
+      lorebookIds: lorebookIds,
     );
     await save(character);
     return character;

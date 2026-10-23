@@ -19,7 +19,7 @@ import 'package:path/path.dart' as p;
 
 final _time = DateTime.utc(2026, 10, 21);
 final _characters = <String, Character>{
-  'a': const AssistantCharacter(id: 'a', name: '同名', prompt: '助手设定'),
+  'a': AssistantCharacter(id: 'a', name: '同名', prompt: '助手设定'),
   'b': RoleplayCharacter(id: 'b', name: '同名', prompt: '角色设定'),
 };
 

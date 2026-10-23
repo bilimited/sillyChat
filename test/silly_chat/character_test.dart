@@ -12,7 +12,7 @@ import 'package:path/path.dart' as p;
 void main() {
   test('both character types round-trip through the common base', () {
     final characters = <Character>[
-      const AssistantCharacter(
+      AssistantCharacter(
         id: 'assistant',
         name: '助手',
         avatarId: 'avatar',
@@ -42,7 +42,7 @@ void main() {
   test(
     'copyWith preserves identity and type and can clear editable fields',
     () {
-      Character original = const AssistantCharacter(
+      Character original = AssistantCharacter(
         id: 'assistant',
         name: '助手',
         avatarId: 'avatar',
@@ -153,7 +153,7 @@ void main() {
         await repository.save(character.copyWith(prompt: '新提示词'));
         final saved =
             jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-        expect(saved['schemaVersion'], 2);
+        expect(saved['schemaVersion'], 3);
         expect(saved['kind'], 'assistant');
         expect(await File('${file.path}.bak').readAsString(), before);
         expect(
@@ -242,7 +242,7 @@ void main() {
           'id': 'future',
           'name': '未来',
           'kind': 'assistant',
-        }, schemaVersion: 3);
+        }, schemaVersion: 99);
         await notifier.reload();
         for (final snapshot in [
           container.read(charactersProvider).requireValue,
