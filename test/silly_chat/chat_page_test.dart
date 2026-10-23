@@ -76,6 +76,49 @@ class _IndexStore extends JsonFileStore {
 }
 
 void main() {
+  testWidgets(
+    'composer buttons stay centered for single and multiline drafts',
+    (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      for (final density in [VisualDensity.standard, VisualDensity.compact]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(visualDensity: density),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 320,
+                  child: ChatComposer(
+                    controller: controller,
+                    onSend: () {},
+                    onAddImages: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (final text in ['单行', '第一行\n第二行\n第三行']) {
+          controller.text = text;
+          await tester.pump();
+          final input = tester.getCenter(
+            find.byKey(const ValueKey('chat-input')),
+          );
+          final add = tester.getCenter(
+            find.byIcon(Icons.add_photo_alternate_outlined),
+          );
+          final send = tester.getCenter(
+            find.byIcon(Icons.arrow_upward_rounded),
+          );
+          expect(add.dy, closeTo(send.dy, .01));
+          expect(add.dy, closeTo(input.dy, .01));
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
   late Directory directory;
   late ProviderContainer container;
   late _TestConversationRepository repository;
@@ -776,7 +819,7 @@ void main() {
         tester,
         () => !container.read(chatReplyProvider(conversation.id)).running,
       );
-      expect(find.text('未完成的回复'), findsOneWidget);
+      expect(find.text('未完成的回复'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('retry-reply')));
       await waitFor(tester, () => find.text('完成的回复').evaluate().isNotEmpty);
       final saved =

@@ -11,11 +11,13 @@ class MessageContent extends StatelessWidget {
   const MessageContent({
     super.key,
     required this.message,
+    this.showDetails = true,
     this.style,
     this.onTap,
     this.onTapLink,
   });
   final Message message;
+  final bool showDetails;
   final TextStyle? style;
   final VoidCallback? onTap;
   final ValueChanged<String>? onTapLink;
@@ -56,7 +58,10 @@ class MessageContent extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: ImageAttachments(ids: [attachmentId]),
           ),
-          MessageReasoningPart(:final part) => _reasoning(context, part.text),
+          MessageReasoningPart(:final part) =>
+            showDetails
+                ? _reasoning(context, part.text)
+                : const SizedBox.shrink(),
           MessageToolRoundPart round => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -65,18 +70,19 @@ class MessageContent extends StatelessWidget {
                   _text(part.text)
                 else if (part is api.RefusalPart)
                   _text(part.text)
-                else if (part is api.ReasoningPart)
+                else if (showDetails && part is api.ReasoningPart)
                   _reasoning(context, part.text),
-              for (
-                var callIndex = 0;
-                callIndex < round.calls.length;
-                callIndex++
-              )
-                ToolCallResult(
-                  key: ValueKey('${message.id}:$index:$callIndex'),
-                  call: round.calls[callIndex],
-                  execution: round.executions[callIndex],
-                ),
+              if (showDetails)
+                for (
+                  var callIndex = 0;
+                  callIndex < round.calls.length;
+                  callIndex++
+                )
+                  ToolCallResult(
+                    key: ValueKey('${message.id}:$index:$callIndex'),
+                    call: round.calls[callIndex],
+                    execution: round.executions[callIndex],
+                  ),
             ],
           ),
         },

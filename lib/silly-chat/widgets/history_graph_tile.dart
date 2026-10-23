@@ -84,24 +84,11 @@ class HistoryGraphTile extends StatelessWidget {
                             height: 36,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: RadialGradient(
-                                center: const Alignment(-.4, -.5),
-                                colors: [
-                                  Color.lerp(color, Colors.white, .6)!,
-                                  color,
-                                ],
-                              ),
+                              color: color,
                               border: Border.all(
                                 color: selected ? colors.onSurface : color,
                                 width: selected ? 2.5 : 1.5,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: color.withValues(alpha: .22),
-                                  blurRadius: 5,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
                             ),
                             alignment: Alignment.center,
                             child:

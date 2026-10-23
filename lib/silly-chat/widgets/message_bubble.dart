@@ -145,6 +145,9 @@ class MessageBubble extends StatelessWidget {
                                   if (message.parts.isNotEmpty)
                                     MessageContent(
                                       message: message,
+                                      showDetails:
+                                          display.character
+                                              is AssistantCharacter,
                                       onTap: onSelect,
                                       style: TextStyle(
                                         color:
@@ -165,8 +168,6 @@ class MessageBubble extends StatelessWidget {
                             ),
                           ),
                     ),
-                    if (message.state == MessageState.incomplete)
-                      Text('未完成的回复', style: theme.textTheme.labelSmall),
                   ],
                 ),
               ),

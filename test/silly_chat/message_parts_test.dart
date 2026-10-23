@@ -16,6 +16,7 @@ import 'package:flutter_example/silly-chat/storage/json_file_store.dart';
 import 'package:flutter_example/silly-chat/widgets/message_bubble.dart';
 import 'package:flutter_example/silly-chat/widgets/tool_call_result.dart';
 import 'package:flutter_example/silly-chat/widgets/message_detail_block.dart';
+import 'package:flutter_example/silly-chat/widgets/message_presentation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _time = DateTime.utc(2026, 10, 23);
@@ -258,6 +259,60 @@ void main() {
       expect(await file.readAsString(), malformed);
     },
   );
+
+  testWidgets('roleplay hides reasoning and calls while keeping reply text', (
+    tester,
+  ) async {
+    final round = _round('call');
+    final message = Message(
+      id: 'reply',
+      sender: const CharacterSender('a'),
+      createdAt: _time,
+      state: MessageState.incomplete,
+      parts: [
+        const MessageReasoningPart(api.ReasoningPart('独立思考')),
+        MessageToolRoundPart(
+          response: api.ChatMessage(
+            role: api.ChatRole.assistant,
+            parts: [const api.TextPart('轮次正文'), ...round.response.parts],
+          ),
+          executions: round.executions,
+        ),
+        const MessageTextPart('回复正文'),
+      ],
+    );
+    for (final character in [
+      RoleplayCharacter(id: 'a', name: '角色'),
+      _assistant,
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                MessageBubble(
+                  message: message,
+                  presentation: MessagePresentation.resolve(
+                    sender: message.sender,
+                    character: character,
+                  ),
+                  onSelect: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('轮次正文'), findsOneWidget);
+      expect(find.text('回复正文'), findsOneWidget);
+      expect(
+        find.byType(MessageDetailBlock),
+        findsNWidgets(character is AssistantCharacter ? 3 : 0),
+      );
+      expect(find.text('未完成的回复'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   testWidgets(
     'tool blocks stay inline, collapse by default and show literal arguments and results',

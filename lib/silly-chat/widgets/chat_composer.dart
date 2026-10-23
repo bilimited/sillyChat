@@ -96,7 +96,7 @@ class ChatComposer extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       if (onAddImages != null)
                         IconButton(
