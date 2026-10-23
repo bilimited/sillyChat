@@ -7,7 +7,6 @@ import '../../models/character.dart';
 import '../../models/attachment.dart';
 import '../../api/api.dart' as api;
 import '../../notifiers/chat_images.dart';
-import '../../repositories/attachment_repository.dart';
 import '../../widgets/image_attachment_picker.dart';
 import '../../models/conversation.dart';
 import '../../models/message.dart';
@@ -29,6 +28,7 @@ import '../../widgets/message_toolbar.dart';
 import '../../widgets/conversation_index_warning.dart';
 import 'message_editor_dialog.dart';
 import 'chat_context_page.dart';
+import 'chat_history_page.dart';
 
 /// 普通聊天窗口。外部导航通过回调注入，不依赖侧边栏或角色管理页面。
 /// 切换会话时由外层传入新的 key，以隔离草稿、选择和滚动位置。
@@ -256,29 +256,35 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         );
         return (allowed: true, modelKey: key);
       } on UnknownImageCapability catch (unknown) {
-        if (!mounted) return (allowed: false, modelKey: null);
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder:
-              (context) => AlertDialog(
-                title: const Text('模型图像能力未知'),
-                content: Text(unknown.message),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: const Text('取消'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: const Text('仍然发送'),
-                  ),
-                ],
-              ),
-        );
-        if (confirmed != true) return (allowed: false, modelKey: null);
+        if (!await _confirmImageCapability(unknown)) {
+          return (allowed: false, modelKey: null);
+        }
         key = unknown.modelKey;
       }
     }
+  }
+
+  Future<bool> _confirmImageCapability(UnknownImageCapability unknown) async {
+    if (!mounted) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('模型图像能力未知'),
+            content: Text(unknown.message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('仍然发送'),
+              ),
+            ],
+          ),
+    );
+    return confirmed == true;
   }
 
   Future<void> _changeMessage(
@@ -319,83 +325,76 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
-  Future<void> _edit(Message message, bool hasFollowingMessages) async {
+  Future<void> _edit(Message message) async {
     final id = _conversationId;
     if (id == null) return;
     final notifier = ref.read(chatProvider(id).notifier);
-    final container = ProviderScope.containerOf(context, listen: false);
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder:
           (_) => MessageEditorDialog(
             content: message.content,
-            attachmentIds: message.activeVersion.attachmentIds,
+            attachmentIds: message.attachmentIds,
             allowImages: message.sender is UserSender,
-            hasFollowingMessages: hasFollowingMessages,
             onSave: (text, ids, drafts) async {
-              if (drafts.isNotEmpty) {
-                final repository = await container.read(
-                  attachmentRepositoryProvider.future,
-                );
-                for (final draft in drafts) {
-                  await repository.save(draft);
+              String? modelKey;
+              while (true) {
+                try {
+                  await notifier.editMessage(
+                    message.id,
+                    text,
+                    attachmentIds: ids,
+                    images: drafts,
+                    approvedImageModelKey: modelKey,
+                  );
+                  return;
+                } on UnknownImageCapability catch (unknown) {
+                  if (!await _confirmImageCapability(unknown)) {
+                    throw const FormatException('已取消发送，修改尚未保存');
+                  }
+                  modelKey = unknown.modelKey;
                 }
               }
-              await notifier.editMessage(message.id, text, attachmentIds: ids);
             },
           ),
     );
   }
 
-  Future<void> _delete(Message message) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder:
-          (context) => AlertDialog(
-            title: const Text('删除这条消息？'),
-            content: const Text('消息及其所有版本将一起删除，其他消息不受影响。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
+  Widget _toolbar(
+    Message message, {
+    required bool canRewind,
+    required bool canEdit,
+    required bool canRetry,
+    required bool generating,
+  }) {
+    return MessageToolbar(
+      busy: _changingMessage || _sending || generating,
+      onCopy: () => _copy(message),
+      onEdit: canEdit ? () => _edit(message) : null,
+      onRewind:
+          canRewind
+              ? () => _changeMessage((chat) async {
+                await chat.moveTo(message.id);
+                if (mounted) setState(() => _selectedMessageId = null);
+              })
+              : null,
+      onRetry: canRetry ? () => _retryReply(message.id) : null,
     );
-    if (confirmed != true || !mounted) return;
-    await _changeMessage((chat) => chat.deleteMessage(message.id));
   }
 
-  Widget _toolbar(Message message, bool hasFollowingMessages, bool generating) {
-    final index = message.versions.indexWhere(
-      (v) => v.id == message.activeVersionId,
+  Future<void> _openHistory() async {
+    final id = _conversationId;
+    if (id == null) return;
+    final moved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ChatHistoryPage(conversationId: id)),
     );
-    Future<void> select(int offset) => _changeMessage((chat) async {
-      await chat.selectVersion(message.id, message.versions[index + offset].id);
-      if (hasFollowingMessages) _notice('版本已切换，后续回复不会自动重新生成');
-    });
-    return MessageToolbar(
-      busy: _changingMessage || generating,
-      onCopy: () => _copy(message),
-      onEdit: () => _edit(message, hasFollowingMessages),
-      onDelete: () => _delete(message),
-      onRetry:
-          message.sender is CharacterSender
-              ? () => _retryReply(message.id)
-              : !hasFollowingMessages
-              ? () => _retryReply()
-              : null,
-      versionIndex: index,
-      versionCount: message.versions.length,
-      onPreviousVersion: index > 0 ? () => select(-1) : null,
-      onNextVersion:
-          index < message.versions.length - 1 ? () => select(1) : null,
-    );
+    if (moved == true && mounted) {
+      setState(() => _selectedMessageId = null);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+      });
+    }
   }
 
   Future<void> _retryReply([String? messageId]) async {
@@ -600,6 +599,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       body = _empty(character, missing: missing);
     } else {
       final messages = conversation.messages;
+      final lastUserIndex = messages.lastIndexWhere(
+        (m) => m.sender is UserSender,
+      );
       body = Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -644,8 +646,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     ),
                 toolbar: _toolbar(
                   message,
-                  index < messages.length - 1,
-                  reply.running,
+                  canRewind: index < lastUserIndex,
+                  canEdit: index == lastUserIndex,
+                  canRetry:
+                      index == messages.length - 1 && sender is CharacterSender,
+                  generating: reply.running,
                 ),
               );
             },
@@ -679,6 +684,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: '聊天历史',
+            onPressed: conversation == null || busy ? null : _openHistory,
+            icon: const Icon(Icons.history_rounded),
+          ),
           IconButton(
             tooltip: '聊天信息',
             onPressed: () => _openChatInfo(conversation, character),

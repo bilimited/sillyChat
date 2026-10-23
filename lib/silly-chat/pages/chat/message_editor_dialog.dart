@@ -10,7 +10,6 @@ class MessageEditorDialog extends ConsumerStatefulWidget {
     super.key,
     required this.content,
     required this.onSave,
-    this.hasFollowingMessages = false,
     this.attachmentIds = const [],
     this.allowImages = true,
   });
@@ -19,7 +18,6 @@ class MessageEditorDialog extends ConsumerStatefulWidget {
   final Future<void> Function(String, List<String>, List<ImageDraft>) onSave;
   final List<String> attachmentIds;
   final bool allowImages;
-  final bool hasFollowingMessages;
 
   @override
   ConsumerState<MessageEditorDialog> createState() =>
@@ -56,11 +54,11 @@ class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
         ..._drafts.map((d) => d.attachment.id),
       ], List.of(_drafts));
       if (mounted) Navigator.of(context).pop();
-    } catch (_) {
+    } catch (error) {
       if (mounted)
         setState(() {
           _saving = false;
-          _error = '保存失败，修改已保留，请重试';
+          _error = error is FormatException ? error.message : '保存失败，修改已保留，请重试';
         });
     }
   }
@@ -136,9 +134,7 @@ class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
                   label: Text(_picking ? '正在读取…' : '添加图片'),
                 ),
               Text(
-                widget.hasFollowingMessages
-                    ? '保存为新版本，原文保留。后续回复不会自动重新生成。'
-                    : '保存为新版本，原文保留。',
+                '保存后自动重新回复，原消息和原回复保留在聊天历史中。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

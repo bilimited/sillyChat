@@ -45,18 +45,8 @@ Message message(String id, {bool reply = false, bool complete = true}) =>
       id: id,
       sender: reply ? const CharacterSender('a') : const UserSender(),
       createdAt: time,
-      activeVersionId: '$id-v',
-      versions: [
-        MessageVersion(
-          id: '$id-v',
-          content: id,
-          createdAt: time,
-          state:
-              complete
-                  ? MessageVersionState.complete
-                  : MessageVersionState.incomplete,
-        ),
-      ],
+      content: id,
+      state: complete ? MessageState.complete : MessageState.incomplete,
     );
 DirectConversation conversation({
   List<Message> messages = const [],
@@ -516,8 +506,12 @@ void main() {
         expect(a.lorebookIds, isEmpty);
         await characters.save(a.copyWith(lorebookIds: ['legacy']));
         expect((await characters.get('a'))!.lorebookIds, ['legacy']);
-        final oldChat = conversation().toJson()..remove('lorebookIds');
-        await store.write('conversations', 'chat', oldChat, schemaVersion: 4);
+        await store.write(
+          'conversations',
+          'chat',
+          conversation().toJson(),
+          schemaVersion: 6,
+        );
         final chats = await container.read(
           conversationRepositoryProvider.future,
         );

@@ -14,13 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 final _time = DateTime.utc(2026, 10, 22);
 
-Message _message(String id, MessageSender sender, String content) => Message(
-  id: id,
-  sender: sender,
-  createdAt: _time,
-  versions: [MessageVersion(id: '$id-v', content: content, createdAt: _time)],
-  activeVersionId: '$id-v',
-);
+Message _message(String id, MessageSender sender, String content) =>
+    Message(id: id, sender: sender, createdAt: _time, content: content);
 
 ConversationSummary _summary(String id, String characterId, {String? title}) =>
     ConversationSummary.fromConversation(
@@ -211,7 +206,7 @@ void main() {
     },
   );
 
-  test('first user title follows the active version and stays bounded', () {
+  test('first user title follows the current path and stays bounded', () {
     final user = _message('user', const UserSender(), '旧标题');
     final conversation = DirectConversation(
       id: 'c',
@@ -221,13 +216,7 @@ void main() {
       updatedAt: _time,
       messages: [
         _message('opening', const CharacterSender('a'), '开场白'),
-        user.copyWith(
-          versions: [
-            user.activeVersion,
-            MessageVersion(id: 'edited', content: '😀' * 200, createdAt: _time),
-          ],
-          activeVersionId: 'edited',
-        ),
+        user.copyWith(content: '😀' * 200),
         _message('later', const UserSender(), '后续消息'),
       ],
     );
@@ -237,7 +226,7 @@ void main() {
     );
     expect(
       ConversationSummary.fromConversation(
-        conversation.copyWith(messages: []),
+        conversation.copyWith(history: conversation.history.moveTo(null)),
       ).firstUserMessage,
       isNull,
     );

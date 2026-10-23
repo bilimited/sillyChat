@@ -53,7 +53,7 @@ const promptVariables = <String, String>{
   return (text: text, unknownVariables: Set.unmodifiable(unknown));
 }
 
-/// 筛选和插入共用同一套目标角色、重生成截断及完整版本选择规则。
+/// 筛选和插入共用同一套目标角色、重生成截断及完整消息选择规则。
 ({Character target, List<Message> history}) selectChatHistory({
   required Conversation conversation,
   required Map<String, Character> characters,
@@ -89,8 +89,7 @@ const promptVariables = <String, String>{
     target: target,
     history: List.unmodifiable([
       for (final message in history)
-        if (message.activeVersion.state == MessageVersionState.complete)
-          message,
+        if (message.state == MessageState.complete) message,
     ]),
   );
 }
@@ -163,7 +162,7 @@ ChatContextResult buildChatContextResult({
                   }}]\n${message.content}'
                   : message.content,
             ),
-          for (final id in message.activeVersion.attachmentIds)
+          for (final id in message.attachmentIds)
             imageForId?.call(id) ?? api.TextPart('[图片：$id]'),
         ],
       ),

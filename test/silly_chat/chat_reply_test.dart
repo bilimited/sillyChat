@@ -150,7 +150,10 @@ void main() {
       final chat = container.read(chatProvider(id).notifier);
       await chat.activateLorebook(book.id);
       final sent = await chat.send('旧问题');
-      await chat.editMessage(sent.message.id, '修改后的问题');
+      final editedInput = await chat.editMessage(sent.message.id, '修改后的问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      await chat.moveTo(editedInput.id);
+      adapter.requests.clear();
       final snapshot =
           container.read(chatProvider(id)).requireValue! as DirectConversation;
       final provider = chatContextInspectionProvider(snapshot);
@@ -359,6 +362,7 @@ void main() {
       expect(saved.messages.map((m) => m.content), ['问题', '自动回复']);
       await books.saveEntry(local.id, tail.copyWith(content: '更新世界'));
       await chat.send('不应进入重生成上下文');
+      await chat.moveTo(saved.messages.last.id);
       await chat.generateReply(regenerateMessageId: saved.messages.last.id);
       expect(container.read(chatReplyProvider(id)).error, isNull);
       expect(
@@ -412,22 +416,26 @@ void main() {
       );
       final saved = (await repository.get(id))!;
       expect(saved.messages.first.content, '');
-      expect(saved.messages.first.activeVersion.attachmentIds, [
-        image.attachment.id,
-      ]);
+      expect(saved.messages.first.attachmentIds, [image.attachment.id]);
       expect(
         saved.messages.first.toJson().toString(),
         isNot(contains('base64')),
       );
-      await chat.editMessage(saved.messages.first.id, '说明');
+      final firstEdit = await chat.editMessage(saved.messages.first.id, '说明');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect((await repository.get(id))!.messages.first.attachmentIds, [
+        image.attachment.id,
+      ]);
+      await chat.editMessage(firstEdit.id, '仅文字', attachmentIds: []);
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final edited = (await repository.get(id))!.messages.first;
       expect(
-        (await repository.get(id))!.messages.first.activeVersion.attachmentIds,
+        (await repository.get(
+          id,
+        ))!.history.nodes[saved.messages.first.id]!.attachmentIds,
         [image.attachment.id],
       );
-      await chat.editMessage(saved.messages.first.id, '仅文字', attachmentIds: []);
-      final edited = (await repository.get(id))!.messages.first;
-      expect(edited.versions.first.attachmentIds, [image.attachment.id]);
-      expect(edited.activeVersion.attachmentIds, isEmpty);
+      expect(edited.attachmentIds, isEmpty);
     },
   );
 
@@ -453,9 +461,12 @@ void main() {
       await expectLater(chat.sendAndReply('新文字'), throwsA(isA<ApiException>()));
       expect((await repository.get(id))!.messages, hasLength(2));
       expect(adapter.requests, isEmpty);
+      final imageNodeId = (await repository.get(id))!.messages.last.id;
+      await chat.moveTo(before.id);
       await chat.generateReply(regenerateMessageId: before.id);
       expect(container.read(chatReplyProvider(id)).error, isNull);
       expect(adapter.requests, hasLength(1));
+      await chat.moveTo(imageNodeId);
       await chat.generateReply();
       expect(container.read(chatReplyProvider(id)).error, contains('不支持图像输入'));
       expect(adapter.requests, hasLength(1));
@@ -551,7 +562,10 @@ void main() {
     () async {
       final chat = container.read(chatProvider(id).notifier);
       final old = await chat.send('原问题');
-      await chat.editMessage(old.message.id, '选中问题');
+      final edited = await chat.editMessage(old.message.id, '选中问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      await chat.moveTo(edited.id);
+      adapter.requests.clear();
       await chat.addCharacterMessage(character.id, '历史回复');
       await chat.sendAndReply('新问题');
       await until(() => !container.read(chatReplyProvider(id)).running);
@@ -572,10 +586,7 @@ void main() {
       final saved = (await repository.get(id))!;
       expect(saved.messages, hasLength(4));
       expect(saved.messages.last.content, '自动回复');
-      expect(
-        saved.messages.last.activeVersion.state,
-        MessageVersionState.complete,
-      );
+      expect(saved.messages.last.state, MessageState.complete);
       expect(
         (saved.messages.last.sender as CharacterSender).characterId,
         character.id,
@@ -584,25 +595,159 @@ void main() {
   );
 
   test(
-    'regeneration uses only prefix context and appends a version without touching later messages',
+    'regeneration forks from the prefix and preserves the old continuation',
     () async {
       final chat = container.read(chatProvider(id).notifier);
       await chat.send('第一个问题');
       final target = await chat.addCharacterMessage(character.id, '原回答');
       final later = (await chat.send('后续问题')).message;
       await chat.generateReply(regenerateMessageId: target.id);
+      expect(container.read(chatReplyProvider(id)).error, contains('最新一条'));
+      expect(adapter.requests, isEmpty);
+      await chat.moveTo(target.id);
+      await chat.generateReply(regenerateMessageId: target.id);
       final saved = (await repository.get(id))!;
-      expect(saved.messages, hasLength(3));
-      expect(saved.messages[1].id, target.id);
-      expect(saved.messages[1].versions.map((v) => v.content), ['原回答', '自动回复']);
-      expect(saved.messages[1].content, '自动回复');
-      expect(saved.messages.last.id, later.id);
+      expect(saved.messages, hasLength(2));
+      expect(saved.messages.last.id, isNot(target.id));
+      expect(saved.messages.last.parentId, target.parentId);
+      expect(saved.messages.last.content, '自动回复');
+      expect(saved.history.nodes[later.id]!.content, '后续问题');
+      expect(saved.history.nodes[target.id]!.content, '原回答');
+      expect(saved.history.nodes, hasLength(4));
+      expect(
+        container.read(chatProvider(id)).requireValue!.toJson(),
+        saved.toJson(),
+      );
+      await chat.moveTo(later.id);
+      expect(
+        container
+            .read(chatProvider(id))
+            .requireValue!
+            .messages
+            .map((m) => m.content),
+        ['第一个问题', '原回答', '后续问题'],
+      );
       expect(
         ((adapter.requests.single.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
         ['角色提示词', '第一个问题'],
       );
+    },
+  );
+
+  test(
+    'editing the latest user forks and automatically replies without changing the old path',
+    () async {
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.sendAndReply('原问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final old = (await repository.get(id))!;
+      final originalUser = old.messages.first;
+      final originalReply = old.messages.last;
+      final edited = await chat.editMessage(originalUser.id, '修改后问题');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final next = (await repository.get(id))!;
+      expect(next.messages.map((m) => m.content), ['修改后问题', '自动回复']);
+      expect(next.messages.first.id, edited.id);
+      expect(next.messages.last.parentId, edited.id);
+      expect(next.history.nodes, hasLength(4));
+      expect(
+        next.history.nodes[originalUser.id]!.toJson(),
+        originalUser.toJson(),
+      );
+      expect(
+        next.history.nodes[originalReply.id]!.toJson(),
+        originalReply.toJson(),
+      );
+      expect(
+        ((adapter.requests.last.data as Map)['messages'] as List).map(
+          (m) => m['content'],
+        ),
+        ['角色提示词', '修改后问题'],
+      );
+      expect(
+        container.read(chatProvider(id)).requireValue!.toJson(),
+        next.toJson(),
+      );
+      await chat.moveTo(originalReply.id);
+      await chat.reload();
+      expect(
+        container
+            .read(chatProvider(id))
+            .requireValue!
+            .messages
+            .map((m) => m.content),
+        ['原问题', '自动回复'],
+      );
+    },
+  );
+
+  test(
+    'send reserves its reply before yielding; cursor and summary agree after completion',
+    () async {
+      final source = StreamController<Uint8List>();
+      addTearDown(source.close);
+      adapter = FakeAdapter((_) => liveBody(source));
+      final chat = container.read(chatProvider(id).notifier);
+      final sending = chat.sendAndReply('问题');
+      await expectLater(chat.moveTo(null), throwsStateError);
+      await expectLater(chat.sendAndReply('不能插入'), throwsStateError);
+      await sending;
+      await until(() => adapter.requests.isNotEmpty);
+      await chat.generateReply();
+      expect(adapter.requests, hasLength(1));
+      source.add(
+        wire(sse(deepChunk(text: '回答', finish: 'stop')) + 'data: [DONE]\n\n'),
+      );
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.map((m) => m.content), ['问题', '回答']);
+      expect(saved.history.cursorNodeId, saved.messages.last.id);
+      expect(saved.messages.last.parentId, saved.messages.first.id);
+      expect(
+        container.read(chatProvider(id)).requireValue!.toJson(),
+        saved.toJson(),
+      );
+      final summary =
+          (await container.read(conversationsProvider.future)).items.single;
+      expect(summary.messageCount, 2);
+      expect(summary.lastMessage, '回答');
+      await chat.moveTo(null);
+      expect((await repository.get(id))!.messages, isEmpty);
+    },
+  );
+
+  test(
+    'failed cursor save leaves disk, shared path and summary unchanged',
+    () async {
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('问题');
+      final before = (await repository.get(id))!;
+      repository.failSave = true;
+      await expectLater(chat.moveTo(null), throwsA(isA<FileSystemException>()));
+      expect(
+        container.read(chatProvider(id)).requireValue!.toJson(),
+        before.toJson(),
+      );
+      expect((await repository.get(id))!.toJson(), before.toJson());
+      expect(
+        (await container.read(
+          conversationsProvider.future,
+        )).items.single.messageCount,
+        1,
+      );
+      repository.failSave = false;
+      await chat.moveTo(null);
+      await chat.reload();
+      expect(container.read(chatProvider(id)).requireValue!.messages, isEmpty);
+      expect(
+        (await container.read(
+          conversationsProvider.future,
+        )).items.single.messageCount,
+        0,
+      );
+      expect((await repository.get(id))!.history.nodes, hasLength(1));
     },
   );
 
@@ -673,10 +818,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
       expect(checkpoint!.messages.last.content, '部分正文');
-      expect(
-        checkpoint.messages.last.activeVersion.state,
-        MessageVersionState.incomplete,
-      );
+      expect(checkpoint.messages.last.state, MessageState.incomplete);
       chat.stopReply();
       await generation;
       expect(container.read(chatReplyProvider(id)).error, isNotNull);
@@ -706,13 +848,17 @@ void main() {
           .read(chatProvider(id).notifier)
           .generateReply(regenerateMessageId: partialId);
       final retried = (await repository.get(id))!.messages.last;
-      expect(retried.versions, hasLength(2));
+      expect(retried.id, isNot(partialId));
+      expect(
+        (await repository.get(id))!.history.nodes[partialId]!.content,
+        '部分正文',
+      );
       expect(retried.content, '完整重试');
     },
   );
 
   test(
-    'final save failure is visible and retains the draft for retry as a new version',
+    'final save failure is visible and retains the draft for retry on a new branch',
     () async {
       final chat = container.read(chatProvider(id).notifier);
       await chat.send('问题');
@@ -723,16 +869,14 @@ void main() {
       expect((await repository.get(id))!.messages, hasLength(1));
       final draft = container.read(chatProvider(id)).value!.messages.last;
       expect(draft.content, '自动回复');
-      expect(draft.activeVersion.state, MessageVersionState.incomplete);
+      expect(draft.state, MessageState.incomplete);
       repository.failSave = false;
       await chat.generateReply(regenerateMessageId: reply.retryMessageId);
       final saved = (await repository.get(id))!;
       expect(saved.messages, hasLength(2));
-      expect(saved.messages.last.versions, hasLength(2));
-      expect(
-        saved.messages.last.activeVersion.state,
-        MessageVersionState.complete,
-      );
+      expect(saved.history.nodes[draft.id]!.content, '自动回复');
+      expect(saved.messages.last.id, isNot(draft.id));
+      expect(saved.messages.last.state, MessageState.complete);
     },
   );
 

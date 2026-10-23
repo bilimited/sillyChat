@@ -25,18 +25,8 @@ Message message(String id, MessageSender sender, {bool complete = true}) =>
       id: id,
       sender: sender,
       createdAt: time,
-      activeVersionId: '$id-v',
-      versions: [
-        MessageVersion(
-          id: '$id-v',
-          content: id,
-          createdAt: time,
-          state:
-              complete
-                  ? MessageVersionState.complete
-                  : MessageVersionState.incomplete,
-        ),
-      ],
+      content: id,
+      state: complete ? MessageState.complete : MessageState.incomplete,
     );
 DirectConversation direct(List<Message> messages) => DirectConversation(
   id: 'chat',

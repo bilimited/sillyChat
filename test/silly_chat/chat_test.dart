@@ -6,6 +6,7 @@ import 'package:flutter_example/silly-chat/api/chat_message.dart' as api;
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/models/conversation.dart';
 import 'package:flutter_example/silly-chat/models/message.dart';
+import 'package:flutter_example/silly-chat/models/message_history.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_context.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
@@ -23,18 +24,8 @@ final _characters = <String, Character>{
   'b': RoleplayCharacter(id: 'b', name: '同名', prompt: '角色设定'),
 };
 
-Message _message(
-  String id,
-  MessageSender sender, {
-  List<MessageVersion>? versions,
-}) => Message(
-  id: id,
-  sender: sender,
-  createdAt: _time,
-  versions:
-      versions ?? [MessageVersion(id: '$id-v1', content: id, createdAt: _time)],
-  activeVersionId: versions?.last.id ?? '$id-v1',
-);
+Message _message(String id, MessageSender sender, {String? content}) =>
+    Message(id: id, sender: sender, createdAt: _time, content: content ?? id);
 
 GroupConversation _group({List<Message> messages = const []}) =>
     GroupConversation(
@@ -63,19 +54,17 @@ void main() {
   test(
     'messages and both conversation types round-trip and freeze collections',
     () {
-      final versions = [
-        MessageVersion(id: 'v1', content: '旧文', createdAt: _time),
-        MessageVersion(id: 'v2', content: '新文', createdAt: _time),
-      ];
-      final message = _message(
-        'm',
-        const CharacterSender('a'),
-        versions: versions,
+      final attachments = ['image'];
+      final message = Message(
+        id: 'm',
+        sender: const CharacterSender('a'),
+        content: '新文',
+        createdAt: _time,
+        attachmentIds: attachments,
       );
-      versions.clear();
+      attachments.clear();
       expect(message.content, '新文');
-      expect(message.copyWith(activeVersionId: 'v1').content, '旧文');
-      expect(() => message.versions.clear(), throwsUnsupportedError);
+      expect(() => message.attachmentIds.clear(), throwsUnsupportedError);
       final messages = [message, _message('u', const UserSender())];
       for (final conversation in <Conversation>[
         DirectConversation(
@@ -96,7 +85,7 @@ void main() {
         expect(() => restored.messages.clear(), throwsUnsupportedError);
         expect(() => restored.characterIds.clear(), throwsUnsupportedError);
         expect(restored.toJson().containsKey('style'), isFalse);
-        expect(message.toJson().containsKey('content'), isFalse);
+        expect(message.toJson()['content'], '新文');
         expect(message.toJson().containsKey('role'), isFalse);
       }
       final group = _group(messages: messages);
@@ -105,9 +94,7 @@ void main() {
       final longMessage = _message(
         'long',
         const UserSender(),
-        versions: [
-          MessageVersion(id: 'long-v1', content: '😀' * 200, createdAt: _time),
-        ],
+        content: '😀' * 200,
       );
       final summary = ConversationSummary.fromConversation(
         _group(messages: [longMessage]),
@@ -121,36 +108,34 @@ void main() {
     },
   );
 
-  test(
-    'invalid selected versions, duplicate IDs and unknown identities are rejected',
-    () {
-      final message = _message('m', const UserSender());
-      expect(() => message.copyWith(versions: []), throwsFormatException);
-      expect(
-        () => message.copyWith(activeVersionId: 'missing'),
-        throwsFormatException,
-      );
-      expect(
-        () => message.copyWith(
-          versions: [message.activeVersion, message.activeVersion],
-        ),
-        throwsFormatException,
-      );
-      expect(() => _group(messages: [message, message]), throwsFormatException);
-      expect(
-        () => _group().copyWith(memberCharacterIds: ['a', 'a']),
-        throwsFormatException,
-      );
-      expect(
-        () => MessageSender.fromJson({'type': 'unknown'}),
-        throwsFormatException,
-      );
-      expect(
-        () => Conversation.fromJson({..._group().toJson(), 'mode': 'unknown'}),
-        throwsFormatException,
-      );
-    },
-  );
+  test('invalid trees, duplicate IDs and unknown identities are rejected', () {
+    final message = _message('m', const UserSender());
+    expect(
+      () => MessageHistory(nodes: [message], cursorNodeId: 'missing'),
+      throwsFormatException,
+    );
+    expect(
+      () => MessageHistory(nodes: [message.copyWith(parentId: 'missing')]),
+      throwsFormatException,
+    );
+    expect(
+      () => MessageHistory(nodes: [message.copyWith(parentId: message.id)]),
+      throwsFormatException,
+    );
+    expect(() => _group(messages: [message, message]), throwsFormatException);
+    expect(
+      () => _group().copyWith(memberCharacterIds: ['a', 'a']),
+      throwsFormatException,
+    );
+    expect(
+      () => MessageSender.fromJson({'type': 'unknown'}),
+      throwsFormatException,
+    );
+    expect(
+      () => Conversation.fromJson({..._group().toJson(), 'mode': 'unknown'}),
+      throwsFormatException,
+    );
+  });
 
   test(
     'layout follows character kind and local identity, including missing refs',
@@ -196,14 +181,7 @@ void main() {
   test(
     'context uses selected versions, target perspective and only retry prefix',
     () {
-      final a = _message(
-        'a-msg',
-        const CharacterSender('a'),
-        versions: [
-          MessageVersion(id: 'old', content: '旧答', createdAt: _time),
-          MessageVersion(id: 'selected', content: '选中回答', createdAt: _time),
-        ],
-      );
+      final a = _message('a-msg', const CharacterSender('a'), content: '选中回答');
       final group = _group(
         messages: [
           _message('用户问题', const UserSender()),
@@ -326,7 +304,7 @@ void main() {
     });
 
     test(
-      'queued changes preserve versions, suffix, summaries and independent sessions',
+      'queued changes preserve branches, summaries and independent sessions',
       () async {
         final catalog = container.read(conversationsProvider.notifier);
         final direct = await catalog.createDirect('普通', characterId: 'a');
@@ -347,19 +325,19 @@ void main() {
           chat.addCharacterMessage('a', '回答'),
           chat.send('后续').then((result) => result.message),
         ]);
-        final edits = await Future.wait([
-          chat.editMessage(sent.message.id, '编辑一'),
-          chat.editMessage(sent.message.id, '编辑二'),
-        ]);
+        await expectLater(
+          chat.editMessage(sent.message.id, '不能编辑旧消息'),
+          throwsStateError,
+        );
+        await chat.moveTo(replies.first.id);
         var snapshot = (await container.read(chatProvider(direct.id).future))!;
-        expect(snapshot.messages.first.versions.map((v) => v.content), [
-          '原文',
-          '编辑一',
-          '编辑二',
-        ]);
-        expect(snapshot.messages.first.activeVersionId, edits.last.id);
-        expect(snapshot.messages.last.id, replies.last.id);
-        await chat.selectVersion(sent.message.id, sent.message.activeVersionId);
+        expect(snapshot.messages.map((m) => m.content), ['原文', '回答']);
+        expect(snapshot.history.nodes, hasLength(3));
+        final fork = await chat.send('另一条路径');
+        snapshot = (await container.read(chatProvider(direct.id).future))!;
+        expect(snapshot.messages.last.id, fork.message.id);
+        expect(snapshot.history.nodes, hasLength(4));
+        await chat.moveTo(replies.last.id);
         snapshot =
             (await ConversationRepository(
               JsonFileStore(directory),
@@ -389,10 +367,14 @@ void main() {
               .lastMessage,
           '后续',
         );
-        await chat.deleteMessage(replies.first.id);
+        await chat.moveTo(null);
         expect(
           (await container.read(chatProvider(direct.id).future))!.messages,
-          hasLength(2),
+          isEmpty,
+        );
+        expect(
+          (await container.read(chatProvider(direct.id).future))!.history.nodes,
+          hasLength(4),
         );
         await catalog.delete(direct.id);
         expect(await container.read(chatProvider(direct.id).future), isNull);
@@ -430,12 +412,8 @@ void main() {
           isEmpty,
         );
         await blocked.delete();
-        final sent = await chat.send('成功');
-        await expectLater(
-          chat.selectVersion(sent.message.id, 'missing'),
-          throwsFormatException,
-        );
-        await expectLater(chat.deleteMessage('missing'), throwsStateError);
+        await chat.send('成功');
+        await expectLater(chat.moveTo('missing'), throwsFormatException);
         await expectLater(chat.send('  '), throwsArgumentError);
         await expectLater(chat.setMembers(['a']), throwsStateError);
         await chat.rename('重试后');

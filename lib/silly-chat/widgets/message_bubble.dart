@@ -143,17 +143,13 @@ class MessageBubble extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (message
-                                      .activeVersion
-                                      .attachmentIds
-                                      .isNotEmpty)
+                                  if (message.attachmentIds.isNotEmpty)
                                     Padding(
                                       padding: EdgeInsets.only(
                                         bottom: message.content.isEmpty ? 0 : 8,
                                       ),
                                       child: ImageAttachments(
-                                        ids:
-                                            message.activeVersion.attachmentIds,
+                                        ids: message.attachmentIds,
                                       ),
                                     ),
                                   if (message.content.isNotEmpty)
@@ -173,8 +169,7 @@ class MessageBubble extends StatelessWidget {
                             ),
                           ),
                     ),
-                    if (message.activeVersion.state ==
-                        MessageVersionState.incomplete)
+                    if (message.state == MessageState.incomplete)
                       Text('未完成的回复', style: theme.textTheme.labelSmall),
                   ],
                 ),

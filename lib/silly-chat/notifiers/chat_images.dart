@@ -18,7 +18,7 @@ class UnknownImageCapability implements Exception {
   String get message => '当前模型「$modelName」的图像输入能力未知，服务端可能拒绝。是否仍要发送图片？';
 }
 
-/// 校验和读取只针对预设及重生成范围内的选中版本，不读取所有会话。
+/// 校验和读取只针对预设及重生成范围内的当前路径，不读取所有会话。
 final chatImagesProvider = Provider((ref) => ChatImages(ref));
 
 class ChatImages {
@@ -54,10 +54,7 @@ class ChatImages {
     List<ImageDraft> drafts = const [],
   }) async {
     // 纯文本流程保留现有行为，不因发送前检查提前要求 API 配置。
-    if (!conversation.messages.any(
-      (m) => m.activeVersion.attachmentIds.isNotEmpty,
-    ))
-      return;
+    if (!conversation.messages.any((m) => m.attachmentIds.isNotEmpty)) return;
     if (conversation is! DirectConversation) throw StateError('群聊图片生成尚未接入');
     final character = await (await ref.read(
       characterRepositoryProvider.future,
@@ -131,22 +128,13 @@ Conversation withImageDraftMessage(
   List<String> ids,
 ) {
   final now = DateTime.now();
-  final version = MessageVersion(
-    id: 'pending-version',
+  final message = Message(
+    id: const Uuid().v4(),
+    parentId: conversation.history.cursorNodeId,
+    sender: const UserSender(),
     content: text,
     createdAt: now,
     attachmentIds: ids,
   );
-  return conversation.copyWith(
-    messages: [
-      ...conversation.messages,
-      Message(
-        id: const Uuid().v4(),
-        sender: const UserSender(),
-        createdAt: now,
-        versions: [version],
-        activeVersionId: version.id,
-      ),
-    ],
-  );
+  return conversation.copyWith(history: conversation.history.append(message));
 }

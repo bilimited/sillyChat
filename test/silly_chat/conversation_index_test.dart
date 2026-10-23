@@ -25,15 +25,7 @@ DirectConversation _conversation(String id, {String name = '聊天'}) =>
           id: '$id-message',
           sender: const UserSender(),
           createdAt: _time,
-          versions: [
-            MessageVersion(id: '$id-old', content: '旧文', createdAt: _time),
-            MessageVersion(
-              id: '$id-new',
-              content: '😀' * 200,
-              createdAt: _time,
-            ),
-          ],
-          activeVersionId: '$id-new',
+          content: '😀' * 200,
         ),
       ],
     );
@@ -91,7 +83,7 @@ void main() {
         'conversations',
         'a',
         _conversation('a').toJson(),
-        schemaVersion: 3,
+        schemaVersion: 6,
       );
       final first = repository();
       final original = await first.listSummaries();
@@ -109,10 +101,7 @@ void main() {
         summary.toJson(),
       );
       expect(restarted.reads, isEmpty);
-      expect(
-        (await restarted.get('a'))!.messages.single.versions,
-        hasLength(2),
-      );
+      expect((await restarted.get('a'))!.messages.single.content, '😀' * 200);
       restarted.reads.clear();
       await restarted.save(_conversation('a', name: '新标题'));
       expect((await restarted.listSummaries()).items.single.name, '新标题');
@@ -121,6 +110,36 @@ void main() {
       expect(index['schemaVersion'], 1);
       expect(index['dirty'], false);
       expect((index['items'] as List).single.containsKey('messages'), false);
+    },
+  );
+
+  test(
+    'an index from before tree-only support cannot expose obsolete chats as valid',
+    () async {
+      final conversation = _conversation('old');
+      await store.write(
+        'conversations',
+        'old',
+        conversation.toJson(),
+        schemaVersion: 5,
+      );
+      final source = File('${store.directory.path}/conversations/old.json');
+      final original = await source.readAsString();
+      await cache.write('indexes', 'conversations', {
+        'dirty': false,
+        'fingerprints': {
+          'old': await store.fingerprint('conversations', 'old'),
+        },
+        'items': [ConversationSummary.fromConversation(conversation).toJson()],
+        'issues': <dynamic>[],
+      });
+      final restarted = repository();
+      final result = await restarted.listSummaries();
+      expect(result.items, isEmpty);
+      expect(result.issues.single.id, 'old');
+      expect(result.indexError, isNull);
+      expect(restarted.reads, ['old']);
+      expect(await source.readAsString(), original);
     },
   );
 
@@ -157,13 +176,13 @@ void main() {
         'conversations',
         'b',
         _conversation('b', name: '外部修改的长标题').toJson(),
-        schemaVersion: 3,
+        schemaVersion: 6,
       );
       await store.write(
         'conversations',
         'c',
         _conversation('c').toJson(),
-        schemaVersion: 3,
+        schemaVersion: 6,
       );
       final restarted = repository();
       final result = await restarted.listSummaries();

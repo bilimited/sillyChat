@@ -12,9 +12,7 @@ import 'package:flutter_example/silly-chat/models/preset.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_context.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_images.dart';
 import 'package:flutter_example/silly-chat/repositories/attachment_repository.dart';
-import 'package:flutter_example/silly-chat/repositories/conversation_repository.dart';
 import 'package:flutter_example/silly-chat/storage/attachment_file_store.dart';
-import 'package:flutter_example/silly-chat/storage/json_file_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -181,18 +179,6 @@ void main() {
     'attachments follow selected versions, retry prefixes and preset history visibility',
     () {
       final now = DateTime.now();
-      final first = MessageVersion(
-        id: 'v1',
-        content: 'old',
-        createdAt: now,
-        attachmentIds: ['old'],
-      );
-      final selected = MessageVersion(
-        id: 'v2',
-        content: '',
-        createdAt: now,
-        attachmentIds: ['selected'],
-      );
       final conversation = DirectConversation(
         id: 'chat',
         name: 'chat',
@@ -204,31 +190,21 @@ void main() {
             id: 'question',
             sender: const UserSender(),
             createdAt: now,
-            versions: [first, selected],
-            activeVersionId: selected.id,
+            content: '',
+            attachmentIds: ['selected'],
           ),
           Message(
             id: 'answer',
             sender: const CharacterSender('role'),
             createdAt: now,
-            versions: [
-              MessageVersion(id: 'a1', content: 'answer', createdAt: now),
-            ],
-            activeVersionId: 'a1',
+            content: 'answer',
           ),
           Message(
             id: 'later',
             sender: const UserSender(),
             createdAt: now,
-            versions: [
-              MessageVersion(
-                id: 'l1',
-                content: 'later',
-                createdAt: now,
-                attachmentIds: ['later'],
-              ),
-            ],
-            activeVersionId: 'l1',
+            content: 'later',
+            attachmentIds: ['later'],
           ),
         ],
       );
@@ -264,60 +240,13 @@ void main() {
         '[图片]',
       );
       expect(
-        Message.fromJson(
-          conversation.messages.first.toJson(),
-        ).activeVersion.attachmentIds,
+        Message.fromJson(conversation.messages.first.toJson()).attachmentIds,
         ['selected'],
       );
       expect(
-        () => selected.attachmentIds.add('change'),
+        () => conversation.messages.first.attachmentIds.add('change'),
         throwsUnsupportedError,
       );
-    },
-  );
-
-  test(
-    'v3 conversations explicitly load with no attachments and save as v5',
-    () async {
-      final now = DateTime.now();
-      final conversation = DirectConversation(
-        id: 'old',
-        name: 'old',
-        characterId: 'role',
-        createdAt: now,
-        updatedAt: now,
-        messages: [
-          Message(
-            id: 'message',
-            sender: const UserSender(),
-            createdAt: now,
-            versions: [
-              MessageVersion(id: 'version', content: 'text', createdAt: now),
-            ],
-            activeVersionId: 'version',
-          ),
-        ],
-      );
-      final store = JsonFileStore(directory);
-      await store.write(
-        'conversations',
-        'old',
-        conversation.toJson(),
-        schemaVersion: 3,
-      );
-      final conversations = ConversationRepository(
-        store,
-        cacheStore: JsonFileStore(Directory(p.join(directory.path, 'cache'))),
-      );
-      final loaded = (await conversations.get('old'))!;
-      expect(loaded.messages.single.activeVersion.attachmentIds, isEmpty);
-      await conversations.save(loaded);
-      final json = jsonDecode(
-        await File(
-          p.join(directory.path, 'conversations', 'old.json'),
-        ).readAsString(),
-      );
-      expect(json['schemaVersion'], 5);
     },
   );
 }

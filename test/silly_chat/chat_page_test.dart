@@ -601,7 +601,7 @@ void main() {
         () => !container.read(chatReplyProvider(id)).running,
       );
       final saved = await tester.runAsync(() => repository.get(id));
-      expect(saved!.messages.first.activeVersion.attachmentIds, [
+      expect(saved!.messages.first.attachmentIds, [
         imagePicker.images.single.attachment.id,
       ]);
       expect(find.byTooltip('移除图片 1'), findsNothing);
@@ -782,11 +782,8 @@ void main() {
       final saved =
           (await tester.runAsync(() => repository.get(conversation.id)))!;
       expect(saved.messages, hasLength(2));
-      expect(saved.messages.last.versions, hasLength(3));
-      expect(
-        saved.messages.last.activeVersion.state,
-        MessageVersionState.complete,
-      );
+      expect(saved.history.nodes, hasLength(4));
+      expect(saved.messages.last.state, MessageState.complete);
       expect(tester.takeException(), isNull);
     },
   );
@@ -979,7 +976,76 @@ void main() {
   );
 
   testWidgets(
-    'floating toolbar copies, edits into versions, switches and confirms deletion',
+    'toolbar actions follow the latest user boundary and update after rewind',
+    (tester) async {
+      final conversation = await seed(tester);
+      await launch(tester, id: conversation.id);
+      final messages = await tester.runAsync(() async {
+        final chat = container.read(chatProvider(conversation.id).notifier);
+        final first = (await chat.send('第一问')).message;
+        final reply = await chat.addCharacterMessage('role', '第一答');
+        final latestUser = (await chat.send('第二问')).message;
+        final latestReply = await chat.addCharacterMessage('role', '第二答');
+        return [first, reply, latestUser, latestReply];
+      });
+      await tester.pumpAndSettle();
+      Future<void> expectActions(
+        Message message, {
+        bool rewind = false,
+        bool edit = false,
+        bool retry = false,
+      }) async {
+        final body = find.byKey(ValueKey('message-content-${message.id}'));
+        await tester.ensureVisible(body);
+        await tester.tap(body);
+        await tester.pumpAndSettle();
+        expect(
+          find.byTooltip('回溯到这里').hitTestable(),
+          rewind ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byTooltip('编辑消息').hitTestable(),
+          edit ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byTooltip('重新生成回复').hitTestable(),
+          retry ? findsOneWidget : findsNothing,
+        );
+      }
+
+      await expectActions(messages![0], rewind: true);
+      await expectActions(messages[1], rewind: true);
+      await expectActions(messages[2], edit: true);
+      await expectActions(messages[3], retry: true);
+      await expectActions(messages[1], rewind: true);
+      await tester.tap(find.byTooltip('回溯到这里').hitTestable());
+      await waitFor(
+        tester,
+        () => !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+      );
+      expect(
+        container.read(chatProvider(conversation.id)).requireValue!.messages,
+        hasLength(2),
+      );
+      await expectActions(messages[0], edit: true);
+      await expectActions(messages[1], retry: true);
+      Message? sent;
+      unawaited(
+        container.read(chatProvider(conversation.id).notifier).send('第三问').then(
+          (result) {
+            sent = result.message;
+          },
+        ),
+      );
+      await waitFor(tester, () => sent != null);
+      await expectActions(sent!, edit: true);
+      await expectActions(messages[1], rewind: true);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'floating toolbar copies, edits into branches and navigates without deleting',
     (tester) async {
       final conversation = await seed(tester);
       final message =
@@ -1031,22 +1097,62 @@ void main() {
         () =>
             find.byKey(const ValueKey('edit-message-input')).evaluate().isEmpty,
       );
-      expect(find.text('2/2'), findsOneWidget);
-      await tester.tap(find.byTooltip('上一个版本').hitTestable());
-      await waitFor(tester, () => find.text('1/2').evaluate().isNotEmpty);
+      await waitFor(
+        tester,
+        () => !container.read(chatReplyProvider(conversation.id)).running,
+      );
+      expect(find.byTooltip('删除消息'), findsNothing);
+      await tester.tap(find.byTooltip('聊天历史'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('history-node-${message.id}')));
+      await tester.pumpAndSettle();
+      // 预览不能提前改变会话指针，需显式确认回溯。
+      expect(
+        find.byKey(const ValueKey('history-preview-content')),
+        findsOneWidget,
+      );
+      expect(
+        container
+            .read(chatProvider(conversation.id))
+            .asData!
+            .value!
+            .history
+            .cursorNodeId,
+        isNot(message.id),
+      );
+      repository.failSave = true;
+      await tester.tap(find.byKey(const ValueKey('history-rewind')));
+      await waitFor(
+        tester,
+        () => find.text('回溯失败，仍保留原位置，请重试').evaluate().isNotEmpty,
+      );
+      expect(
+        container
+            .read(chatProvider(conversation.id))
+            .asData!
+            .value!
+            .history
+            .cursorNodeId,
+        isNot(message.id),
+      );
+      repository.failSave = false;
+      await tester.tap(find.byKey(const ValueKey('history-rewind')));
+      await waitFor(tester, () => find.text('聊天历史').evaluate().isEmpty);
       expect(find.text('原始消息'), findsOneWidget);
       final saved =
           (await tester.runAsync(() => repository.get(conversation.id)))!;
-      expect(saved.messages.single.versions, hasLength(2));
       expect(saved.messages.single.id, message.id);
-      await tester.tap(find.byTooltip('删除消息').hitTestable());
+      expect(saved.history.nodes, hasLength(2));
+      await tester.tap(find.byKey(ValueKey('message-content-${message.id}')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('取消'));
+      expect(find.byTooltip('回溯到这里').hitTestable(), findsNothing);
+      expect(find.byTooltip('编辑消息').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('重新生成回复').hitTestable(), findsNothing);
+      await tester.tap(find.byTooltip('聊天历史'));
       await tester.pumpAndSettle();
-      expect(find.text('原始消息'), findsOneWidget);
-      await tester.tap(find.byTooltip('删除消息').hitTestable());
+      await tester.tap(find.byKey(const ValueKey('history-start')));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.tap(find.byKey(const ValueKey('history-rewind')));
       await waitFor(
         tester,
         () => find.byType(MessageBubble).evaluate().isEmpty,
@@ -1054,8 +1160,8 @@ void main() {
       expect(
         (await tester.runAsync(
           () => repository.get(conversation.id),
-        ))!.messages,
-        isEmpty,
+        ))!.history.nodes,
+        hasLength(2),
       );
       expect(tester.takeException(), isNull);
     },
@@ -1109,9 +1215,8 @@ void main() {
         final reply = await container
             .read(chatProvider(conversation.id).notifier)
             .addCharacterMessage('assistant', '这是一段较长的助手回复。\n' * 8);
-        await container
-            .read(chatProvider(conversation.id).notifier)
-            .editMessage(reply.id, '第二个版本的助手回复');
+        await chat.moveTo(reply.parentId);
+        await chat.addCharacterMessage('assistant', '第二条路径的助手回复');
       });
       tester.view.physicalSize = const Size(320, 568);
       tester.view.devicePixelRatio = 1;
@@ -1120,7 +1225,7 @@ void main() {
       addTearDown(tester.view.resetViewInsets);
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await launch(tester, id: conversation.id);
-      await tester.tap(find.text('第二个版本的助手回复'));
+      await tester.tap(find.text('第二条路径的助手回复'));
       await tester.pumpAndSettle();
       expect(find.byType(MessageToolbar).hitTestable(), findsOneWidget);
       await tester.tap(input());

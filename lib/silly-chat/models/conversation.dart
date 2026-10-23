@@ -1,4 +1,5 @@
 import 'message.dart';
+import 'message_history.dart';
 import 'named_entity.dart';
 
 enum ConversationMode { direct, group }
@@ -10,21 +11,24 @@ sealed class Conversation extends NamedEntity {
     required DateTime createdAt,
     required DateTime updatedAt,
     Iterable<Message> messages = const [],
+    MessageHistory? history,
     Iterable<String> lorebookIds = const [],
   }) : createdAt = createdAt.toUtc(),
        updatedAt = updatedAt.toUtc(),
-       messages = List.unmodifiable(messages),
+       history = history ?? MessageHistory.linear(messages),
        lorebookIds = immutableIds(lorebookIds) {
     if (id.trim().isEmpty) throw const FormatException('会话 ID 不能为空');
-    if (this.messages.map((message) => message.id).toSet().length !=
-        this.messages.length) {
-      throw const FormatException('会话中的消息 ID 必须唯一');
+    if (history != null && messages.isNotEmpty) {
+      throw ArgumentError('不能同时传入线性初始消息和树状历史');
     }
   }
 
   final DateTime createdAt;
   final DateTime updatedAt;
-  final List<Message> messages;
+  final MessageHistory history;
+
+  /// 页面和上下文构建器始终使用这一份不可变的当前路径。
+  List<Message> get messages => history.messages;
   final List<String> lorebookIds;
 
   ConversationMode get mode;
@@ -33,15 +37,21 @@ sealed class Conversation extends NamedEntity {
   Conversation copyWith({
     String? name,
     DateTime? updatedAt,
-    Iterable<Message>? messages,
+    MessageHistory? history,
     Iterable<String>? lorebookIds,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
     final createdAt = DateTime.parse(json['createdAt'] as String);
     final updatedAt = DateTime.parse(json['updatedAt'] as String);
-    final messages = (json['messages'] as List).map(
-      (item) => Message.fromJson(item as Map<String, dynamic>),
+    final nodes = (json['nodes'] as Map<String, dynamic>).entries.map((entry) {
+      final message = Message.fromJson(entry.value as Map<String, dynamic>);
+      if (message.id != entry.key) throw const FormatException('节点键与消息 ID 不一致');
+      return message;
+    });
+    final history = MessageHistory(
+      nodes: nodes,
+      cursorNodeId: json['cursorNodeId'] as String?,
     );
     return switch (json['mode']) {
       'direct' => DirectConversation(
@@ -49,7 +59,7 @@ sealed class Conversation extends NamedEntity {
         name: json['name'] as String,
         createdAt: createdAt,
         updatedAt: updatedAt,
-        messages: messages,
+        history: history,
         lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         characterId: json['characterId'] as String,
       ),
@@ -58,7 +68,7 @@ sealed class Conversation extends NamedEntity {
         name: json['name'] as String,
         createdAt: createdAt,
         updatedAt: updatedAt,
-        messages: messages,
+        history: history,
         lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         memberCharacterIds: (json['memberCharacterIds'] as List).cast<String>(),
       ),
@@ -72,7 +82,8 @@ sealed class Conversation extends NamedEntity {
     'mode': mode.name,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
-    'messages': messages.map((message) => message.toJson()).toList(),
+    'nodes': {for (final node in history.nodes.values) node.id: node.toJson()},
+    'cursorNodeId': history.cursorNodeId,
     'lorebookIds': lorebookIds,
   };
 }
@@ -84,6 +95,7 @@ final class DirectConversation extends Conversation {
     required super.createdAt,
     required super.updatedAt,
     super.messages,
+    super.history,
     super.lorebookIds,
     required this.characterId,
   }) {
@@ -101,14 +113,14 @@ final class DirectConversation extends Conversation {
   DirectConversation copyWith({
     String? name,
     DateTime? updatedAt,
-    Iterable<Message>? messages,
+    MessageHistory? history,
     Iterable<String>? lorebookIds,
   }) => DirectConversation(
     id: id,
     name: name ?? this.name,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
-    messages: messages ?? this.messages,
+    history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
     characterId: characterId,
   );
@@ -127,6 +139,7 @@ final class GroupConversation extends Conversation {
     required super.createdAt,
     required super.updatedAt,
     super.messages,
+    super.history,
     super.lorebookIds,
     required Iterable<String> memberCharacterIds,
   }) : memberCharacterIds = List.unmodifiable(memberCharacterIds) {
@@ -148,7 +161,7 @@ final class GroupConversation extends Conversation {
   GroupConversation copyWith({
     String? name,
     DateTime? updatedAt,
-    Iterable<Message>? messages,
+    MessageHistory? history,
     Iterable<String>? lorebookIds,
     Iterable<String>? memberCharacterIds,
   }) => GroupConversation(
@@ -156,7 +169,7 @@ final class GroupConversation extends Conversation {
     name: name ?? this.name,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
-    messages: messages ?? this.messages,
+    history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
     memberCharacterIds: memberCharacterIds ?? this.memberCharacterIds,
   );
@@ -227,7 +240,7 @@ final class ConversationSummary extends NamedEntity {
   /// 列表预览最多保留 160 个 Unicode 码点，不缓存完整的最后一条长回复。
   final String? lastMessage;
 
-  /// 用于会话标题的首条用户消息摘要，随当前选中的消息版本重建。
+  /// 用于会话标题的首条用户消息摘要，随当前路径重建。
   final String? firstUserMessage;
 
   @override
@@ -242,8 +255,7 @@ final class ConversationSummary extends NamedEntity {
   };
 
   static String _previewText(Message message) =>
-      message.content.trim().isEmpty &&
-              message.activeVersion.attachmentIds.isNotEmpty
+      message.content.trim().isEmpty && message.attachmentIds.isNotEmpty
           ? '[图片]'
           : message.content;
 

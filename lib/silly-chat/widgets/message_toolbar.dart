@@ -5,23 +5,15 @@ class MessageToolbar extends StatelessWidget {
   const MessageToolbar({
     super.key,
     required this.onCopy,
-    required this.onEdit,
-    required this.onDelete,
-    required this.versionIndex,
-    required this.versionCount,
-    this.onPreviousVersion,
-    this.onNextVersion,
+    this.onRewind,
+    this.onEdit,
     this.busy = false,
     this.onRetry,
   });
 
   final VoidCallback onCopy;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-  final int versionIndex;
-  final int versionCount;
-  final VoidCallback? onPreviousVersion;
-  final VoidCallback? onNextVersion;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRewind;
   final bool busy;
   final VoidCallback? onRetry;
 
@@ -51,21 +43,11 @@ class MessageToolbar extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             action('复制消息', Icons.copy_outlined, onCopy),
-            action('编辑消息', Icons.edit_outlined, onEdit),
-            action('删除消息', Icons.delete_outline_rounded, onDelete),
+            if (onEdit != null) action('编辑消息', Icons.edit_outlined, onEdit),
+            if (onRewind != null)
+              action('回溯到这里', Icons.history_rounded, onRewind),
             if (onRetry != null)
               action('重新生成回复', Icons.refresh_rounded, onRetry),
-            if (versionCount > 1) ...[
-              action('上一个版本', Icons.chevron_left_rounded, onPreviousVersion),
-              Semantics(
-                label: '第 ${versionIndex + 1} 个版本，共 $versionCount 个版本',
-                child: Text(
-                  '${versionIndex + 1}/$versionCount',
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
-              ),
-              action('下一个版本', Icons.chevron_right_rounded, onNextVersion),
-            ],
           ],
         ),
       ),

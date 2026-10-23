@@ -35,38 +35,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
   @override
-  Set<int> get supportedVersions => const {1, 2, 3, 4, 5};
-
-  @override
-  Conversation decode(Map<String, dynamic> json) {
-    if (json['schemaVersion'] == 1) {
-      throw const FormatException('v1 会话骨架缺少模式和角色绑定，需要显式迁移');
-    }
-    if (json['schemaVersion'] == 2 || json['schemaVersion'] == 3) {
-      return Conversation.fromJson({
-        ...json,
-        'lorebookIds': <String>[],
-        'messages': [
-          for (final message in json['messages'] as List)
-            {
-              ...message as Map<String, dynamic>,
-              'versions': [
-                for (final version in message['versions'] as List)
-                  {
-                    ...version as Map<String, dynamic>,
-                    'attachmentIds': <String>[],
-                  },
-              ],
-            },
-        ],
-      });
-    }
-    return Conversation.fromJson(
-      json['schemaVersion'] == 4 ? {...json, 'lorebookIds': <String>[]} : json,
-    );
-  }
+  Conversation decode(Map<String, dynamic> json) => Conversation.fromJson(json);
 
   // 不同会话共用索引，整个“读取/修改摘要—保存”必须串行。
   Future<T> _serial<T>(Future<T> Function() action) {
@@ -99,6 +70,7 @@ class ConversationRepository extends EntityRepository<Conversation> {
 
   Future<void> _writeIndex({bool dirty = false}) =>
       cacheStore.write('indexes', 'conversations', {
+        'conversationSchemaVersion': schemaVersion,
         'dirty': dirty,
         'fingerprints': _fingerprints,
         'items': _catalog!.items.map((item) => item.toJson()).toList(),
@@ -115,7 +87,8 @@ class ConversationRepository extends EntityRepository<Conversation> {
       final json = await cacheStore.read('indexes', 'conversations');
       if (json != null) {
         if (json['dirty'] is! bool) throw const FormatException('无效摘要索引');
-        if (json['dirty'] == false) {
+        if (json['dirty'] == false &&
+            json['conversationSchemaVersion'] == schemaVersion) {
           final stamps = (json['fingerprints'] as Map).cast<String, String>();
           final items =
               (json['items'] as List)

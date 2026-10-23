@@ -17,18 +17,14 @@ Message _message(String content) => Message(
   id: 'm',
   sender: const CharacterSender('role'),
   createdAt: _time,
-  versions: [MessageVersion(id: 'v', content: content, createdAt: _time)],
-  activeVersionId: 'v',
+  content: content,
 );
 
 Widget _toolbar(VoidCallback copy) => MessageToolbar(
   onCopy: copy,
   onEdit: () {},
-  onDelete: () {},
+  onRewind: () {},
   onRetry: () {},
-  versionIndex: 0,
-  versionCount: 2,
-  onNextVersion: () {},
 );
 
 Future<void> _surface(WidgetTester tester, {double width = 400}) async {
