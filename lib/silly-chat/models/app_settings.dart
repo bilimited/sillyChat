@@ -25,12 +25,14 @@ class ModelRef {
 class AppSettings {
   AppSettings({
     this.themeMode = AppThemeMode.system,
+    this.activeUserCharacterId,
     this.defaultModel,
     this.quickModel,
     this.network = const ApiNetworkOptions(),
     Iterable<String> globalLorebookIds = const [],
   }) : globalLorebookIds = immutableIds(globalLorebookIds);
   final AppThemeMode themeMode;
+  final String? activeUserCharacterId;
   final ModelRef? defaultModel;
   final ModelRef? quickModel;
   final ApiNetworkOptions network;
@@ -41,6 +43,7 @@ class AppSettings {
     ModelPurpose.quick => quickModel ?? defaultModel,
   };
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    activeUserCharacterId: json['activeUserCharacterId'] as String?,
     themeMode: AppThemeMode.values.byName(json['themeMode'] as String),
     globalLorebookIds: (json['globalLorebookIds'] as List).cast<String>(),
     defaultModel:
@@ -59,6 +62,7 @@ class AppSettings {
             ),
   );
   Map<String, dynamic> toJson() => {
+    'activeUserCharacterId': activeUserCharacterId,
     'themeMode': themeMode.name,
     'defaultModel': defaultModel?.toJson(),
     'quickModel': quickModel?.toJson(),
@@ -67,6 +71,7 @@ class AppSettings {
   };
 
   AppSettings copyWith({
+    String? activeUserCharacterId,
     AppThemeMode? themeMode,
     ModelRef? defaultModel,
     ModelRef? quickModel,
@@ -75,6 +80,7 @@ class AppSettings {
     ApiNetworkOptions? network,
     Iterable<String>? globalLorebookIds,
   }) => AppSettings(
+    activeUserCharacterId: activeUserCharacterId ?? this.activeUserCharacterId,
     themeMode: themeMode ?? this.themeMode,
     defaultModel: clearDefaultModel ? null : defaultModel ?? this.defaultModel,
     quickModel: clearQuickModel ? null : quickModel ?? this.quickModel,

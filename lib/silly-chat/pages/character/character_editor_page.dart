@@ -15,11 +15,17 @@ import '../../widgets/character_lorebook_card.dart';
 import '../../notifiers/character_notifier.dart';
 
 class CharacterEditorPage extends ConsumerStatefulWidget {
-  CharacterEditorPage({super.key, required this.kind, this.character})
-    : assert(character == null || character.kind == kind);
+  CharacterEditorPage({
+    super.key,
+    required this.kind,
+    this.character,
+    this.userRole = false,
+  }) : assert(character == null || character.kind == kind),
+       assert(!userRole || kind == CharacterKind.roleplay);
 
   final CharacterKind kind;
   final Character? character;
+  final bool userRole;
 
   @override
   ConsumerState<CharacterEditorPage> createState() =>
@@ -45,7 +51,13 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   bool _allowPop = false;
 
   bool get _isRoleplay => widget.kind == CharacterKind.roleplay;
-  String get _label => _isRoleplay ? '角色' : '助手';
+  bool get _isUser => widget.userRole || widget.character?.isUser == true;
+  String get _label =>
+      _isUser
+          ? '用户角色'
+          : _isRoleplay
+          ? '角色'
+          : '助手';
 
   @override
   void initState() {
@@ -218,6 +230,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       } else if (_isRoleplay) {
         saved = await notifier.createRoleplay(
           name,
+          usage: _isUser ? CharacterUsage.user : CharacterUsage.regular,
           prompt: _prompt.text,
           avatarId: avatarId,
           brief: _brief.text,
@@ -376,7 +389,9 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                _isRoleplay
+                                _isUser
+                                    ? '设定你在聊天中使用的身份。'
+                                    : _isRoleplay
                                     ? '记录人物设定，让角色更鲜明。'
                                     : '用提示词定义助手的工作方式。',
                                 style: Theme.of(context).textTheme.bodyMedium,
@@ -458,125 +473,127 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                       ),
                       const SizedBox(height: 20),
                     ],
-                    TextFormField(
-                      key: const ValueKey('character-prompt'),
-                      controller: _prompt,
-                      enabled: !_saving,
-                      minLines: 6,
-                      maxLines: 16,
-                      decoration: InputDecoration(
-                        labelText: '提示词',
-                        hintText:
-                            _isRoleplay
-                                ? '描述人物的身份、性格与说话方式…'
-                                : '描述助手的职责、风格与回答要求…',
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    CharacterLorebookCard(
-                      ids: _lorebookIds,
-                      onChanged:
-                          _saving
-                              ? null
-                              : (ids) => setState(() => _lorebookIds = ids),
-                    ),
-                    const SizedBox(height: 24),
-                    if (!_isRoleplay)
-                      AssistantToolPermissionsFields(
-                        allTools: _allTools,
-                        toolIds: _toolIds,
-                        allowedDirectories: _allowedDirectories,
-                        deniedDirectories: _deniedDirectories,
-                        enabled: !_saving && !_pickingAvatar,
-                        onAllToolsChanged:
-                            (value) => setState(() => _allTools = value),
-                        onToolChanged:
-                            (id, allowed) => setState(() {
-                              if (allowed) {
-                                _toolIds.add(id);
-                              } else {
-                                _toolIds.remove(id);
-                              }
-                            }),
-                      )
-                    else
-                      const ListTile(
-                        leading: Icon(Icons.lock_outline),
-                        title: Text('工具已禁用'),
-                        subtitle: Text('角色的可用工具列表固定为空，不能修改。'),
-                      ),
-                    if (_isRoleplay) ...[
-                      const SizedBox(height: 24),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '人物关系',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          TextButton.icon(
-                            key: const ValueKey('add-relation'),
-                            onPressed:
-                                _saving ||
-                                        !candidates.any(
-                                          (character) =>
-                                              character.id !=
-                                              widget.character?.id,
-                                        )
-                                    ? null
-                                    : () => _editRelation(candidates),
-                            icon: const Icon(Icons.add_rounded),
-                            label: const Text('添加关系'),
-                          ),
-                        ],
-                      ),
-                      if (_relations.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Text(
-                            candidates.any(
-                                  (character) =>
-                                      character.id != widget.character?.id,
-                                )
-                                ? '还没有人物关系'
-                                : '创建其他角色或助手后，可以在这里添加关系。',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
+                    if (!_isUser) ...[
+                      TextFormField(
+                        key: const ValueKey('character-prompt'),
+                        controller: _prompt,
+                        enabled: !_saving,
+                        minLines: 6,
+                        maxLines: 16,
+                        decoration: InputDecoration(
+                          labelText: '提示词',
+                          hintText:
+                              _isRoleplay
+                                  ? '描述人物的身份、性格与说话方式…'
+                                  : '描述助手的职责、风格与回答要求…',
                         ),
-                      for (final (index, relation) in _relations.indexed)
-                        Card(
-                          elevation: 0,
-                          child: ListTile(
-                            key: ValueKey('relation-$index'),
-                            title: Text(
-                              candidates
-                                      .where(
-                                        (character) =>
-                                            character.id ==
-                                            relation.targetCharacterId,
-                                      )
-                                      .firstOrNull
-                                      ?.name ??
-                                  '未找到关联角色',
+                      ),
+                      const SizedBox(height: 24),
+                      CharacterLorebookCard(
+                        ids: _lorebookIds,
+                        onChanged:
+                            _saving
+                                ? null
+                                : (ids) => setState(() => _lorebookIds = ids),
+                      ),
+                      const SizedBox(height: 24),
+                      if (!_isRoleplay)
+                        AssistantToolPermissionsFields(
+                          allTools: _allTools,
+                          toolIds: _toolIds,
+                          allowedDirectories: _allowedDirectories,
+                          deniedDirectories: _deniedDirectories,
+                          enabled: !_saving && !_pickingAvatar,
+                          onAllToolsChanged:
+                              (value) => setState(() => _allTools = value),
+                          onToolChanged:
+                              (id, allowed) => setState(() {
+                                if (allowed) {
+                                  _toolIds.add(id);
+                                } else {
+                                  _toolIds.remove(id);
+                                }
+                              }),
+                        )
+                      else
+                        const ListTile(
+                          leading: Icon(Icons.lock_outline),
+                          title: Text('工具已禁用'),
+                          subtitle: Text('角色的可用工具列表固定为空，不能修改。'),
+                        ),
+                      if (_isRoleplay) ...[
+                        const SizedBox(height: 24),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '人物关系',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
                             ),
-                            subtitle: Text(relation.description),
-                            onTap:
-                                _saving
-                                    ? null
-                                    : () => _editRelation(candidates, index),
-                            trailing: IconButton(
-                              tooltip: '移除关系',
+                            TextButton.icon(
+                              key: const ValueKey('add-relation'),
                               onPressed:
+                                  _saving ||
+                                          !candidates.any(
+                                            (character) =>
+                                                character.id !=
+                                                widget.character?.id,
+                                          )
+                                      ? null
+                                      : () => _editRelation(candidates),
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('添加关系'),
+                            ),
+                          ],
+                        ),
+                        if (_relations.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text(
+                              candidates.any(
+                                    (character) =>
+                                        character.id != widget.character?.id,
+                                  )
+                                  ? '还没有人物关系'
+                                  : '创建其他角色或助手后，可以在这里添加关系。',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                        for (final (index, relation) in _relations.indexed)
+                          Card(
+                            elevation: 0,
+                            child: ListTile(
+                              key: ValueKey('relation-$index'),
+                              title: Text(
+                                candidates
+                                        .where(
+                                          (character) =>
+                                              character.id ==
+                                              relation.targetCharacterId,
+                                        )
+                                        .firstOrNull
+                                        ?.name ??
+                                    '未找到关联角色',
+                              ),
+                              subtitle: Text(relation.description),
+                              onTap:
                                   _saving
                                       ? null
-                                      : () => setState(
-                                        () => _relations.removeAt(index),
-                                      ),
-                              icon: const Icon(Icons.close_rounded),
+                                      : () => _editRelation(candidates, index),
+                              trailing: IconButton(
+                                tooltip: '移除关系',
+                                onPressed:
+                                    _saving
+                                        ? null
+                                        : () => setState(
+                                          () => _relations.removeAt(index),
+                                        ),
+                                icon: const Icon(Icons.close_rounded),
+                              ),
                             ),
                           ),
-                        ),
+                      ],
                     ],
                   ],
                 ),

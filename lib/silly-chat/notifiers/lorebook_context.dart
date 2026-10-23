@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/chat_message.dart' as api;
 import '../models/character.dart';
+import '../models/chat_group.dart';
 import '../models/conversation.dart';
 import '../models/lorebook.dart';
 import '../models/lorebook_evaluation.dart';
@@ -55,7 +56,9 @@ Future<List<ResolvedLorebookEntry>> evaluateLorebookEntries({
 /// 仅使用传入的不可变快照；不读取文件、不修改共享状态。
 Future<ChatContextResult> buildLorebookChatContext({
   required Conversation conversation,
+  ChatGroup? group,
   required Map<String, Character> characters,
+  RoleplayCharacter? userCharacter,
   required EntityCollection<Lorebook> lorebooks,
   required Iterable<String> globalLorebookIds,
   String? replyCharacterId,
@@ -69,6 +72,7 @@ Future<ChatContextResult> buildLorebookChatContext({
   final characterSnapshot = Map<String, Character>.unmodifiable(characters);
   final selected = selectChatHistory(
     conversation: conversation,
+    group: group,
     characters: characterSnapshot,
     replyCharacterId: replyCharacterId,
     regenerateMessageId: regenerateMessageId,
@@ -106,7 +110,9 @@ Future<ChatContextResult> buildLorebookChatContext({
   );
   final result = buildChatContextResult(
     conversation: conversation,
+    group: group,
     characters: characterSnapshot,
+    userCharacter: userCharacter,
     replyCharacterId: selected.target.id,
     regenerateMessageId: regenerateMessageId,
     preset: preset,

@@ -195,7 +195,7 @@ void main() {
         find.byType(ReorderableListView),
       );
       // 验证拖拽结束时的真实列表回调及其保存结果，避免依赖手势时序。
-      list.onReorder(4, 0);
+      list.onReorder(5, 0);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Switch).last);
       await tester.pumpAndSettle();
@@ -217,6 +217,7 @@ void main() {
         '世界书·角色前',
         '角色定义',
         '世界书·角色后',
+        '用户角色',
         '聊天历史',
       ]);
       expect(saved.entries.last.enabled, isFalse);

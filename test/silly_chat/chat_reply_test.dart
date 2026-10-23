@@ -146,6 +146,83 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test(
+    'a reply freezes the sending identity and later inspection and regeneration use the new selection',
+    () async {
+      await container.read(charactersProvider.future);
+      final characters = container.read(charactersProvider.notifier);
+      final first = container
+          .read(activeUserCharacterProvider)
+          .requireValue
+          .copyWith(name: '甲', brief: '旅行者');
+      await characters.save(first);
+      final second = await characters.createRoleplay(
+        '乙',
+        brief: '摄影师',
+        usage: CharacterUsage.user,
+      );
+      await container
+          .read(presetsProvider.notifier)
+          .save(
+            Preset(
+              id: Preset.builtIn(CharacterKind.assistant).id,
+              name: '助手预设',
+              entries: const [
+                TextPromptEntry(
+                  id: 'identity',
+                  name: '用户',
+                  content: '{{user}}/{{user_brief}}',
+                ),
+                HistoryPromptEntry(id: 'history', name: '历史'),
+              ],
+            ),
+          );
+      final saving = Completer<void>();
+      final release = Completer<void>();
+      repository.beforeSave = (conversation) async {
+        if (!saving.isCompleted) {
+          saving.complete();
+          await release.future;
+        }
+      };
+      final chat = container.read(chatProvider(id).notifier);
+      final sending = chat.sendAndReply('你好');
+      await saving.future;
+      await characters.useUserCharacter(second.id);
+      release.complete();
+      await sending;
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(
+        ((adapter.requests.single.data as Map)['messages'] as List)
+            .first['content'],
+        '甲/旅行者',
+      );
+      final conversation = (await repository.get(id))! as DirectConversation;
+      expect(
+        (conversation.messages.first.sender as UserSender).userId,
+        first.id,
+      );
+      final inspectionProvider = chatContextInspectionProvider(conversation);
+      final inspectionSubscription = container.listen(
+        inspectionProvider,
+        (_, __) {},
+      );
+      addTearDown(inspectionSubscription.close);
+      final inspection = await container.read(inspectionProvider.future);
+      expect(inspection.messages.first.text, '乙/摄影师');
+      await chat.generateReply(
+        regenerateMessageId: conversation.messages.last.id,
+      );
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(
+        ((adapter.requests.last.data as Map)['messages'] as List)
+            .first['content'],
+        inspection.messages.first.text,
+      );
+    },
+  );
+
   for (final protocol in ['deepseek', 'responses', 'chatCompletions']) {
     test(
       '$protocol persists only input usage with the request window',
@@ -466,7 +543,7 @@ void main() {
         ((adapter.requests.single.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['新世界设定', '角色提示词', '问题'],
+        ['新世界设定', '角色提示词', '用户名称：我\n用户简介：', '问题'],
       );
       await books.delete(book.id);
       await expectLater(chat.activateLorebook(book.id), throwsFormatException);
@@ -584,6 +661,7 @@ void main() {
         '共享 {{char}}',
         '角色提示词',
         '角色世界',
+        '用户名称：我\n用户简介：',
         '问题',
         '聊天世界',
       ]);
@@ -598,7 +676,7 @@ void main() {
         ((adapter.requests.last.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['共享 {{char}}', '角色提示词', '角色世界', '问题', '更新世界'],
+        ['共享 {{char}}', '角色提示词', '角色世界', '用户名称：我\n用户简介：', '问题', '更新世界'],
       );
     },
   );
@@ -802,11 +880,13 @@ void main() {
       final request = adapter.requests.single.data as Map;
       expect((request['messages'] as List).map((m) => m['content']), [
         '角色提示词',
+        '用户名称：我\n用户简介：',
         '选中问题',
         '历史回复',
         '新问题',
       ]);
       expect((request['messages'] as List).map((m) => m['role']), [
+        'system',
         'system',
         'user',
         'assistant',
@@ -860,7 +940,7 @@ void main() {
         ((adapter.requests.single.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['角色提示词', '第一个问题'],
+        ['角色提示词', '用户名称：我\n用户简介：', '第一个问题'],
       );
     },
   );
@@ -893,7 +973,7 @@ void main() {
         ((adapter.requests.last.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['角色提示词', '修改后问题'],
+        ['角色提示词', '用户名称：我\n用户简介：', '修改后问题'],
       );
       expect(
         container.read(chatProvider(id)).requireValue!.toJson(),
@@ -1058,7 +1138,7 @@ void main() {
           conversation: saved,
           characters: {character.id: character},
         ).map((m) => m.text),
-        ['角色提示词', '问题'],
+        ['角色提示词', '用户名称：我\n用户简介：', '问题'],
       );
       final partialId = saved.messages.last.id;
       adapter = FakeAdapter(

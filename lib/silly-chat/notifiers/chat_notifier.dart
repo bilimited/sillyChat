@@ -14,6 +14,7 @@ import '../repositories/attachment_repository.dart';
 import '../tools/workspace_tools.dart';
 import '../tools/workspace_tool_definitions.dart';
 import 'chat_images.dart';
+import '../repositories/chat_group_repository.dart';
 import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
 import '../repositories/provider_repository.dart';
@@ -71,11 +72,18 @@ Future<ChatContextResult> _buildReplyContext(
   Ref ref,
   DirectConversation conversation, {
   String? regenerateMessageId,
+  RoleplayCharacter? userCharacter,
 }) async {
-  final characters = await ref.read(characterRepositoryProvider.future);
-  final character = await characters.get(conversation.characterId);
+  final collection = await ref.read(charactersProvider.future);
+  userCharacter ??= ref.read(activeUserCharacterProvider).requireValue;
+  final characters = {for (final c in collection.items) c.id: c};
+  characters[userCharacter.id] = userCharacter;
+  final character = await (await ref.read(
+    characterRepositoryProvider.future,
+  )).get(conversation.characterId);
   if (character == null)
     throw StateError('回复角色不存在: ${conversation.characterId}');
+  characters[character.id] = character;
   final requestTime = DateTime.now();
   final preset = await ref
       .read(presetsProvider.notifier)
@@ -84,7 +92,8 @@ Future<ChatContextResult> _buildReplyContext(
   final lorebooks = await ref.read(lorebooksProvider.future);
   return buildLorebookChatContext(
     conversation: conversation,
-    characters: {character.id: character},
+    characters: characters,
+    userCharacter: userCharacter,
     regenerateMessageId: regenerateMessageId,
     preset: preset,
     now: requestTime,
@@ -194,7 +203,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<void> _checkCharacters(Iterable<String> ids) async {
     final repository = await ref.read(characterRepositoryProvider.future);
     for (final characterId in ids) {
-      if (await repository.get(characterId) == null) {
+      final character = await repository.get(characterId);
+      if (character == null || character.isUser) {
         throw StateError('角色不存在: $characterId');
       }
     }
@@ -204,7 +214,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     if (await future != null) throw StateError('会话已存在: $id');
     if (conversation.id != id) throw ArgumentError('会话 ID 与状态 ID 不一致');
     if (conversation.name.trim().isEmpty) throw ArgumentError('会话名称不能为空');
-    await _checkCharacters(conversation.characterIds);
+    if (conversation is GroupConversation) {
+      final group = await (await ref.read(
+        chatGroupRepositoryProvider.future,
+      )).get(conversation.groupId);
+      if (group == null) throw StateError('群聊不存在: ${conversation.groupId}');
+    } else {
+      await _checkCharacters(conversation.characterIds);
+    }
     for (final bookId in conversation.lorebookIds) {
       await _checkLorebookActivation(bookId);
     }
@@ -219,21 +236,6 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       current.copyWith(name: name, updatedAt: DateTime.now()),
     );
   });
-
-  Future<void> setMembers(Iterable<String> characterIds) {
-    final members = List<String>.of(characterIds);
-    return _serial((repository) async {
-      final current = await _current();
-      if (current is! GroupConversation) throw StateError('只有群聊可以修改成员');
-      final next = current.copyWith(
-        memberCharacterIds: members,
-        updatedAt: DateTime.now(),
-      );
-      await _checkCharacters(members);
-      // 移除成员不删除其历史发言。
-      await _publish(repository, next);
-    });
-  }
 
   Future<void> setLorebookIds(Iterable<String> ids) {
     final snapshot = List<String>.of(ids);
@@ -296,10 +298,12 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     List<String> attachmentIds = const [],
   }) => _serial((repository) async {
     final current = await _current();
+    await ref.read(charactersProvider.future);
+    final user = ref.read(activeUserCharacterProvider).requireValue;
     final message = await _add(
       repository,
       current,
-      const UserSender(),
+      UserSender(user.id),
       content,
       attachmentIds: attachmentIds,
     );
@@ -318,7 +322,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     String content, {
     List<ImageDraft> images = const [],
     String? approvedImageModelKey,
-  }) => _changeAndReply((repository) async {
+  }) => _changeAndReply((repository, user) async {
     final current = await _current();
     await _saveImages(
       images,
@@ -332,7 +336,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     await _add(
       repository,
       current,
-      const UserSender(),
+      UserSender(user.id),
       content,
       attachmentIds: images.map((d) => d.attachment.id).toList(),
     );
@@ -364,7 +368,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   /// 保存与随后的生成占用同一个队列项。调用方在消息落盘后返回，
   /// 生成在后台继续；中间不会插入回溯、发送或另一轮生成。
   Future<T> _changeAndReply<T>(
-    Future<T> Function(ConversationRepository) change, {
+    Future<T> Function(ConversationRepository, RoleplayCharacter) change, {
     String? approvedImageModelKey,
   }) {
     if (_replyBusy) return Future.error(StateError('请先停止当前回复，再修改会话'));
@@ -372,8 +376,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     late T result;
     unawaited(
       _runReply(
-        prepare: (repository) async {
-          result = await change(repository);
+        prepare: (repository, user) async {
+          result = await change(repository, user);
         },
         committed: committed,
         approvedImageModelKey: approvedImageModelKey,
@@ -402,7 +406,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<void> _runReply({
     String? regenerateMessageId,
     String? approvedImageModelKey,
-    Future<void> Function(ConversationRepository)? prepare,
+    Future<void> Function(ConversationRepository, RoleplayCharacter)? prepare,
     Completer<void>? committed,
   }) {
     if (_replyBusy) return Future.value();
@@ -421,7 +425,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     Object? prepareError;
     StackTrace? prepareStack;
     final operation = _serial((repository) async {
-      await prepare?.call(repository);
+      await ref.read(charactersProvider.future);
+      final user = ref.read(activeUserCharacterProvider).requireValue;
+      await prepare?.call(repository, user);
       prepared = true;
       committed?.complete();
       final original = await _current();
@@ -439,6 +445,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         ref,
         original,
         regenerateMessageId: regenerateMessageId,
+        userCharacter: user,
       );
       final messages = context.messages;
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');
@@ -753,8 +760,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<Message> addCharacterMessage(String characterId, String content) =>
       _serial((repository) async {
         final current = await _current();
-        if (!current.characterIds.contains(characterId))
-          throw StateError('发送者不是会话成员');
+        final memberIds =
+            current is GroupConversation
+                ? (await (await ref.read(
+                      chatGroupRepositoryProvider.future,
+                    )).get(current.groupId))?.memberCharacterIds ??
+                    <String>[]
+                : current.characterIds;
+        if (!memberIds.contains(characterId)) throw StateError('发送者不是会话成员');
         await _checkCharacters([characterId]);
         return _add(repository, current, CharacterSender(characterId), content);
       });
@@ -796,7 +809,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     List<String>? attachmentIds,
     List<ImageDraft> images = const [],
     String? approvedImageModelKey,
-  }) => _changeAndReply((repository) async {
+  }) => _changeAndReply((repository, user) async {
     final current = await _current();
     final index = current.messages.lastIndexWhere(
       (m) => m.sender is UserSender,

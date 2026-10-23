@@ -16,7 +16,8 @@ abstract class EntityNotifier<T extends NamedEntity>
     return (await _repository).list();
   }
 
-  Future<void> _change(
+  /// 子类的复合操作也必须进入此队列；action 内不要再次调用 save/delete。
+  Future<void> mutateEntities(
     Future<void> Function(EntityRepository<T>) action, {
     bool recover = false,
   }) {
@@ -36,17 +37,24 @@ abstract class EntityNotifier<T extends NamedEntity>
     return result;
   }
 
-  Future<void> save(T entity) => _change((repo) => repo.save(entity));
+  /// 在修改队列内校验，避免校验和保存之间插入其他实体修改。
+  Future<void> validateEntity(T entity) async {}
+
+  Future<void> save(T entity) => mutateEntities((repo) async {
+    await validateEntity(entity);
+    await repo.save(entity);
+  });
 
   /// 在模块修改队列内读取最新实体，避免连续条目编辑互相覆盖。
   Future<void> changeEntity(String id, T Function(T) change) =>
-      _change((repo) async {
+      mutateEntities((repo) async {
         final current = await repo.get(id);
         if (current == null) throw StateError('实体不存在: $id');
         final next = change(current);
         if (next.id != id) throw ArgumentError('不能修改实体 ID');
+        await validateEntity(next);
         await repo.save(next);
       });
-  Future<void> delete(String id) => _change((repo) => repo.delete(id));
-  Future<void> reload() => _change((_) async {}, recover: true);
+  Future<void> delete(String id) => mutateEntities((repo) => repo.delete(id));
+  Future<void> reload() => mutateEntities((_) async {}, recover: true);
 }

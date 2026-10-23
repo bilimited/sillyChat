@@ -35,11 +35,14 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
   @override
-  Set<int> get supportedVersions => const {6, 7, 8};
+  Set<int> get supportedVersions => const {6, 7, 8, 9};
   @override
   Conversation decode(Map<String, dynamic> json) {
+    if (json['schemaVersion'] != 9 && json['mode'] == 'group') {
+      throw const FormatException('旧版群聊会话没有独立群聊引用，需要明确转换，原文件已保留');
+    }
     if (json['schemaVersion'] == 6 || json['schemaVersion'] == 7) {
       json = {
         ...json,

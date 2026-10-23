@@ -1,3 +1,5 @@
+import 'package:flutter_example/silly-chat/models/chat_group.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -33,7 +35,7 @@ GroupConversation _group({List<Message> messages = const []}) =>
       name: '群聊',
       createdAt: _time,
       updatedAt: _time,
-      memberCharacterIds: ['a', 'b'],
+      groupId: 'group-definition',
       messages: messages,
     );
 
@@ -105,10 +107,7 @@ void main() {
       );
       expect(summary.lastMessage, '😀' * 160);
       expect(longMessage.content, '😀' * 200);
-      expect(
-        group.copyWith(memberCharacterIds: []).mode,
-        ConversationMode.group,
-      );
+      expect(group.copyWith().mode, ConversationMode.group);
     },
   );
 
@@ -128,7 +127,7 @@ void main() {
     );
     expect(() => _group(messages: [message, message]), throwsFormatException);
     expect(
-      () => _group().copyWith(memberCharacterIds: ['a', 'a']),
+      () => ChatGroup(id: 'g', name: '群', memberCharacterIds: ['a', 'a']),
       throwsFormatException,
     );
     expect(
@@ -164,7 +163,7 @@ void main() {
       expect(display(const UserSender()).side, MessageSide.outgoing);
       expect(
         display(const UserSender('other-user')).side,
-        MessageSide.incoming,
+        MessageSide.outgoing,
       );
       expect(display(const CharacterSender('b')).side, MessageSide.incoming);
       final roleAsUser = MessagePresentation.resolve(
@@ -195,6 +194,11 @@ void main() {
         ],
       );
       final forA = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: group,
         characters: _characters,
         replyCharacterId: 'a',
@@ -202,35 +206,59 @@ void main() {
       expect(forA.map((m) => m.role), [
         api.ChatRole.system,
         api.ChatRole.system,
+        api.ChatRole.system,
         api.ChatRole.user,
         api.ChatRole.assistant,
         api.ChatRole.user,
         api.ChatRole.user,
       ]);
-      expect(forA[3].text, contains('选中回答'));
-      expect(forA[3].text, contains('| a]'));
-      expect(forA[4].text, contains('| b]'));
+      expect(forA[4].text, contains('选中回答'));
+      expect(forA[4].text, contains('| a]'));
+      expect(forA[5].text, contains('| b]'));
       final forB = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: group,
         characters: _characters,
         replyCharacterId: 'b',
       );
-      expect(forB[3].role, api.ChatRole.user);
-      expect(forB[4].role, api.ChatRole.assistant);
+      expect(forB[4].role, api.ChatRole.user);
+      expect(forB[5].role, api.ChatRole.assistant);
       final retry = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: group,
         characters: _characters,
         regenerateMessageId: 'b-msg',
       );
-      expect(retry, hasLength(4));
+      expect(retry, hasLength(5));
       expect(retry.last.text, contains('选中回答'));
       expect(retry[1].text, contains('角色设定'));
       expect(
-        () => buildChatContext(conversation: group, characters: _characters),
+        () => buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
+          conversation: group,
+          characters: _characters,
+        ),
         throwsArgumentError,
       );
       expect(
         () => buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
           conversation: group,
           characters: {},
           replyCharacterId: 'a',
@@ -239,6 +267,11 @@ void main() {
       );
       expect(
         () => buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
           conversation: group,
           characters: _characters,
           replyCharacterId: 'outside',
@@ -247,6 +280,11 @@ void main() {
       );
       expect(
         () => buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
           conversation: group,
           characters: _characters,
           regenerateMessageId: '用户问题',
@@ -255,6 +293,11 @@ void main() {
       );
       expect(
         () => buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
           conversation: group,
           characters: _characters,
           regenerateMessageId: 'b-msg',
@@ -271,11 +314,16 @@ void main() {
         messages: [a, _message('用户问题', const UserSender())],
       );
       final context = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: direct,
         characters: _characters,
       );
-      expect(context[1].role, api.ChatRole.assistant);
-      expect(context[1].text, '选中回答');
+      expect(context[2].role, api.ChatRole.assistant);
+      expect(context[2].text, '选中回答');
       expect(context.last.text, '用户问题');
     },
   );
@@ -314,7 +362,7 @@ void main() {
         final direct = await catalog.createDirect('普通', characterId: 'a');
         final group = await catalog.createGroup(
           '群聊',
-          memberCharacterIds: ['a', 'b'],
+          groupId: await _createGroupDefinition(container),
         );
         final sub = container.listen(chatProvider(direct.id), (_, __) {});
         final groupSub = container.listen(chatProvider(group.id), (_, __) {});
@@ -419,7 +467,6 @@ void main() {
         await chat.send('成功');
         await expectLater(chat.moveTo('missing'), throwsFormatException);
         await expectLater(chat.send('  '), throwsArgumentError);
-        await expectLater(chat.setMembers(['a']), throwsStateError);
         await chat.rename('重试后');
         expect(
           (await ConversationRepository(
@@ -436,22 +483,49 @@ void main() {
       () async {
         final group = await container
             .read(conversationsProvider.notifier)
-            .createGroup('群聊', memberCharacterIds: ['a', 'b']);
+            .createGroup(
+              '群聊',
+              groupId: await _createGroupDefinition(container),
+            );
         final sub = container.listen(chatProvider(group.id), (_, __) {});
         addTearDown(sub.close);
         final chat = container.read(chatProvider(group.id).notifier);
         await chat.addCharacterMessage('b', '以前的发言');
-        await chat.setMembers(['a']);
+        await container
+            .read(chatGroupsProvider.notifier)
+            .save(
+              ChatGroup(
+                id: group.groupId,
+                name: '群',
+                memberCharacterIds: ['a'],
+              ),
+            );
         await expectLater(
           chat.addCharacterMessage('b', '非成员'),
           throwsStateError,
         );
-        await expectLater(chat.setMembers(['missing']), throwsStateError);
+        await expectLater(
+          container
+              .read(chatGroupsProvider.notifier)
+              .save(
+                ChatGroup(
+                  id: group.groupId,
+                  name: '群',
+                  memberCharacterIds: ['missing'],
+                ),
+              ),
+          throwsStateError,
+        );
         await CharacterRepository(store).delete('b');
         final snapshot = (await container.read(chatProvider(group.id).future))!;
         expect(snapshot.messages.single.content, '以前的发言');
         final context = buildChatContext(
           conversation: snapshot,
+          group: ChatGroup(
+            id: group.groupId,
+            name: '群',
+            memberCharacterIds: ['a'],
+          ),
           characters: {'a': _characters['a']!},
           replyCharacterId: 'a',
         );
@@ -524,7 +598,7 @@ void main() {
             name: '修复文件',
             createdAt: _time,
             updatedAt: _time,
-            memberCharacterIds: ['a'],
+            groupId: 'group-definition',
           ),
         );
         await chat.reload();
@@ -576,3 +650,8 @@ void main() {
     );
   });
 }
+
+Future<String> _createGroupDefinition(ProviderContainer container) async =>
+    (await container
+        .read(chatGroupsProvider.notifier)
+        .create('群', memberCharacterIds: ['a', 'b'])).id;

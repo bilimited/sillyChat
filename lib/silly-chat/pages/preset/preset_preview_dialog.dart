@@ -38,6 +38,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
   @override
   Widget build(BuildContext context) {
     final characters = ref.watch(charactersProvider);
+    final user = ref.watch(activeUserCharacterProvider);
     final summaries = ref.watch(conversationsProvider);
     final lorebooks = ref.watch(lorebooksProvider);
     final settings = ref.watch(settingsProvider);
@@ -54,8 +55,9 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
         byId.values
             .where(
               (c) =>
-                  conversation == null ||
-                  conversation.characterIds.contains(c.id),
+                  !c.isUser &&
+                  (conversation == null ||
+                      conversation.characterIds.contains(c.id)),
             )
             .toList();
     final targetId =
@@ -74,11 +76,13 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
     };
     Widget preview;
     if (characters.isLoading ||
+        user.isLoading ||
         snapshot?.isLoading == true ||
         lorebooks.isLoading ||
         settings.isLoading) {
       preview = const Center(child: CircularProgressIndicator());
     } else if (characters.hasError ||
+        user.hasError ||
         snapshot?.hasError == true ||
         lorebooks.hasError ||
         settings.hasError) {
@@ -96,6 +100,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
           characters.requireValue,
           lorebooks.requireValue,
           settings.requireValue,
+          user.requireValue,
           evaluate,
         );
         if (_previewKey != key) {
@@ -111,6 +116,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
                   updatedAt: _time,
                 ),
             characters: byId,
+            userCharacter: user.requireValue,
             replyCharacterId: targetId,
             preset: widget.preset,
             now: _time,

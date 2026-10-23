@@ -5,6 +5,24 @@ import '../models/conversation.dart';
 import '../repositories/conversation_repository.dart';
 import 'chat_notifier.dart';
 
+/// 按群聊 ID 派生会话列表，不持久化反向索引或加载完整历史。
+final groupConversationsProvider = Provider.autoDispose
+    .family<AsyncValue<ConversationCatalog>, String>((ref, groupId) {
+      return ref
+          .watch(conversationsProvider)
+          .whenData(
+            (catalog) => ConversationCatalog(
+              catalog.items.where(
+                (item) =>
+                    item.mode == ConversationMode.group &&
+                    item.groupId == groupId,
+              ),
+              catalog.issues,
+              catalog.indexError,
+            ),
+          );
+    });
+
 final conversationsProvider =
     AsyncNotifierProvider<ConversationNotifier, ConversationCatalog>(
       ConversationNotifier.new,
@@ -39,13 +57,13 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
 
   Future<GroupConversation> createGroup(
     String name, {
-    required Iterable<String> memberCharacterIds,
+    required String groupId,
   }) async {
     final now = DateTime.now().toUtc();
     final conversation = GroupConversation(
       id: const Uuid().v4(),
       name: name,
-      memberCharacterIds: memberCharacterIds,
+      groupId: groupId,
       createdAt: now,
       updatedAt: now,
     );

@@ -99,7 +99,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('save-character')));
     await pumpIoUntil(
       tester,
-      () => predicate(container.read(charactersProvider).requireValue.items),
+      () => predicate(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser)
+            .toList(),
+      ),
     );
   }
 
@@ -164,7 +171,12 @@ void main() {
       (items) => items.any((item) => item.name == '林间'),
     );
     final character =
-        container.read(charactersProvider).requireValue.items.single
+        container
+                .read(charactersProvider)
+                .requireValue
+                .items
+                .where((c) => !c.isUser)
+                .single
             as RoleplayCharacter;
     expect(character.brief, '住在雾林小镇的旅人');
     expect(character.toolPermissions.toolIds, isEmpty);
@@ -197,7 +209,12 @@ void main() {
       (items) => items.any((item) => item.name == '写作助手'),
     );
     final assistant =
-        container.read(charactersProvider).requireValue.items.single;
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser)
+            .single;
     expect(assistant, isA<AssistantCharacter>());
     expect(assistant.prompt, '帮助整理写作思路');
     expect(assistant.toolPermissions.allTools, isTrue);
@@ -233,6 +250,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
+            .where((c) => !c.isUser)
             .single
             .toolPermissions
             .allTools,
@@ -258,6 +276,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
+            .where((c) => !c.isUser)
             .single
             .toolPermissions
             .toJson(),
@@ -290,6 +309,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
+            .where((c) => !c.isUser)
             .single
             .toolPermissions
             .allTools,
@@ -361,7 +381,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, '角色与助手'), findsOneWidget);
     expect(
-      container.read(charactersProvider).requireValue.items.single.name,
+      container
+          .read(charactersProvider)
+          .requireValue
+          .items
+          .where((c) => !c.isUser)
+          .single
+          .name,
       '原名字',
     );
     expect(tester.takeException(), isNull);
@@ -401,11 +427,24 @@ void main() {
           .text,
       '保存失败后重试',
     );
-    expect(container.read(charactersProvider).requireValue.items, isEmpty);
+    expect(
+      container
+          .read(charactersProvider)
+          .requireValue
+          .items
+          .where((c) => !c.isUser),
+      isEmpty,
+    );
     repository.failSave = false;
     await saveAndWait(tester, (items) => items.length == 1);
     expect(
-      container.read(charactersProvider).requireValue.items.single.prompt,
+      container
+          .read(charactersProvider)
+          .requireValue
+          .items
+          .where((c) => !c.isUser)
+          .single
+          .prompt,
       '保留这段输入',
     );
     expect(tester.takeException(), isNull);

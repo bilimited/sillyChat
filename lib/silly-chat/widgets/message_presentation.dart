@@ -27,19 +27,24 @@ class MessagePresentation {
     bool grouped = false,
   }) {
     // 缺失或错配的引用不能冒充另一个角色。
-    final resolved =
-        sender is CharacterSender && character?.id == sender.characterId
+    final resolved = switch (sender) {
+      CharacterSender(:final characterId) =>
+        character?.id == characterId && character?.isUser == false
             ? character
-            : null;
+            : null,
+      UserSender(:final userId) =>
+        character?.id == userId && character?.isUser == true ? character : null,
+    };
     return MessagePresentation(
       name: switch (sender) {
         UserSender(:final userId) =>
-          userId == UserSender.selfId ? '我' : '用户 $userId',
+          resolved?.name ?? (userId == UserSender.selfId ? '我' : '用户角色已删除'),
         CharacterSender() => resolved?.name ?? '角色已删除',
       },
       character: resolved,
       side:
-          sameMessageSender(sender, localSender)
+          (sender is UserSender && localSender is UserSender) ||
+                  sameMessageSender(sender, localSender)
               ? MessageSide.outgoing
               : MessageSide.incoming,
       bodyStyle:

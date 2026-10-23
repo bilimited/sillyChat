@@ -667,7 +667,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   character:
                       sender is CharacterSender
                           ? byId[sender.characterId]
-                          : null,
+                          : byId[(sender as UserSender).userId],
                   localSender: widget.localSender,
                   bodyStyle: widget.messageBodyStyle,
                   showAvatar: widget.showMessageAvatars,

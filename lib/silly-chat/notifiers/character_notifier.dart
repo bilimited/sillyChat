@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import 'entity_notifier.dart';
+import 'settings_notifier.dart';
 import '../repositories/entity_repository.dart';
 import '../models/character.dart';
 import '../models/tool_permissions.dart';
@@ -41,13 +42,126 @@ final roleplayCharactersProvider =
           .watch(charactersProvider)
           .whenData(
             (collection) => EntityCollection(
-              collection.items.whereType<RoleplayCharacter>(),
+              collection.items.whereType<RoleplayCharacter>().where(
+                (c) => !c.isUser,
+              ),
               collection.issues,
             ),
           );
     });
 
+final userCharactersProvider =
+    Provider<AsyncValue<EntityCollection<RoleplayCharacter>>>(
+      (ref) => ref
+          .watch(charactersProvider)
+          .whenData(
+            (collection) => EntityCollection(
+              collection.items.whereType<RoleplayCharacter>().where(
+                (c) => c.isUser,
+              ),
+              collection.issues,
+            ),
+          ),
+    );
+
+final activeUserCharacterProvider = Provider<AsyncValue<RoleplayCharacter>>((
+  ref,
+) {
+  final characters = ref.watch(charactersProvider);
+  final settings = ref.watch(settingsProvider);
+  if (settings.hasError)
+    return AsyncError(settings.error!, settings.stackTrace!);
+  if (!settings.hasValue) return const AsyncLoading();
+  return characters.whenData((collection) {
+    final id = settings.requireValue.activeUserCharacterId;
+    final character =
+        collection.items
+            .whereType<RoleplayCharacter>()
+            .where((c) => c.isUser && c.id == id)
+            .firstOrNull;
+    if (character == null) throw StateError('当前用户角色不可用，请重新选择');
+    return character;
+  });
+});
+
 class CharacterNotifier extends EntityNotifier<Character> {
+  @override
+  Future<EntityCollection<Character>> build() async => _ensureUser(
+    await super.build(),
+    await ref.read(characterRepositoryProvider.future),
+  );
+
+  Future<EntityCollection<Character>> _ensureUser(
+    EntityCollection<Character> collection,
+    EntityRepository<Character> repo,
+  ) async {
+    var users =
+        collection.items
+            .whereType<RoleplayCharacter>()
+            .where((c) => c.isUser)
+            .toList();
+    final settings = await ref.read(settingsProvider.future);
+    if (users.isEmpty) {
+      final user = RoleplayCharacter(
+        id: const Uuid().v4(),
+        name: '我',
+        usage: CharacterUsage.user,
+      );
+      // 不覆盖损坏实体；新的默认身份使用独立 ID，读取问题继续保留在列表中。
+      await repo.save(user);
+      collection = await repo.list();
+      users = [user];
+    }
+    if (!users.any((c) => c.id == settings.activeUserCharacterId)) {
+      await ref
+          .read(settingsProvider.notifier)
+          .setActiveUserCharacter(users.first.id);
+    }
+    return collection;
+  }
+
+  @override
+  Future<void> reload() => mutateEntities((repo) async {
+    await _ensureUser(await repo.list(), repo);
+  }, recover: true);
+
+  @override
+  Future<void> validateEntity(Character entity) async {
+    if (entity.name.trim().isEmpty) throw ArgumentError('角色名称不能为空');
+    final previous = await (await ref.read(
+      characterRepositoryProvider.future,
+    )).get(entity.id);
+    if (previous != null &&
+        (previous.kind != entity.kind || previous.isUser != entity.isUser)) {
+      throw StateError('不能修改角色类型或用途');
+    }
+  }
+
+  Future<void> useUserCharacter(String id) => mutateEntities((repo) async {
+    if ((await repo.get(id))?.isUser != true) throw StateError('用户角色不存在');
+    await ref.read(settingsProvider.notifier).setActiveUserCharacter(id);
+  });
+
+  @override
+  Future<void> delete(String id) => mutateEntities((repo) async {
+    final character = await repo.get(id);
+    if (character?.isUser == true) {
+      final others =
+          (await repo.list()).items
+              .where((c) => c.isUser && c.id != id)
+              .toList();
+      if (others.isEmpty) throw StateError('至少需要保留一个用户角色');
+      final settings = await ref.read(settingsProvider.future);
+      if (settings.activeUserCharacterId == id) {
+        // 先持久化有效替代身份；删除失败时保留已成功的切换并报告失败。
+        await ref
+            .read(settingsProvider.notifier)
+            .setActiveUserCharacter(others.first.id);
+      }
+    }
+    await repo.delete(id);
+  });
+
   Future<void> setToolPermissions(String id, ToolPermissions permissions) =>
       changeEntity(id, (character) {
         if (character is! AssistantCharacter) {
@@ -94,6 +208,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
     String brief = '',
     Iterable<CharacterRelation> relations = const [],
     Iterable<String> lorebookIds = const [],
+    CharacterUsage usage = CharacterUsage.regular,
   }) async {
     final character = RoleplayCharacter(
       id: const Uuid().v4(),
@@ -101,6 +216,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
       avatarId: avatarId,
       prompt: prompt,
       brief: brief,
+      usage: usage,
       relations: relations,
       lorebookIds: lorebookIds,
     );

@@ -3,6 +3,8 @@ import 'tool_permissions.dart';
 
 enum CharacterKind { assistant, roleplay }
 
+enum CharacterUsage { regular, user }
+
 /// 两类角色的共同身份；不包含预设绑定或 API 消息角色。
 sealed class Character extends NamedEntity {
   Character({
@@ -19,6 +21,7 @@ sealed class Character extends NamedEntity {
 
   CharacterKind get kind;
   ToolPermissions get toolPermissions;
+  bool get isUser => false;
 
   factory Character.fromJson(Map<String, dynamic> json) =>
       switch (json['kind']) {
@@ -42,6 +45,11 @@ sealed class Character extends NamedEntity {
           prompt: json['prompt'] as String? ?? '',
           lorebookIds: (json['lorebookIds'] as List).cast<String>(),
           brief: json['brief'] as String? ?? '',
+          usage: switch (json['usage'] ?? 'regular') {
+            'regular' => CharacterUsage.regular,
+            'user' => CharacterUsage.user,
+            _ => throw FormatException('未知角色用途: ${json['usage']}'),
+          },
           relations: (json['relations'] as List<dynamic>? ?? const []).map(
             (item) => CharacterRelation.fromJson(item as Map<String, dynamic>),
           ),
@@ -151,11 +159,16 @@ final class RoleplayCharacter extends Character {
     super.prompt,
     super.lorebookIds,
     this.brief = '',
+    this.usage = CharacterUsage.regular,
     Iterable<CharacterRelation> relations = const [],
   }) : relations = List.unmodifiable(relations);
 
   final String brief;
+  final CharacterUsage usage;
   final List<CharacterRelation> relations;
+
+  @override
+  bool get isUser => usage == CharacterUsage.user;
 
   @override
   CharacterKind get kind => CharacterKind.roleplay;
@@ -167,6 +180,7 @@ final class RoleplayCharacter extends Character {
   Map<String, dynamic> toJson() => {
     ...super.toJson(),
     'brief': brief,
+    'usage': usage.name,
     'relations': relations.map((relation) => relation.toJson()).toList(),
   };
 
@@ -186,6 +200,7 @@ final class RoleplayCharacter extends Character {
     prompt: prompt ?? this.prompt,
     lorebookIds: lorebookIds ?? this.lorebookIds,
     brief: brief ?? this.brief,
+    usage: usage,
     relations: relations ?? this.relations,
   );
 }

@@ -1,3 +1,4 @@
+import 'package:flutter_example/silly-chat/models/chat_group.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -150,10 +151,15 @@ void main() {
         name: '群',
         createdAt: time,
         updatedAt: time,
-        memberCharacterIds: ['a', 'b'],
+        groupId: 'group-definition',
         lorebookIds: ['shared', 'chat'],
       );
       final result = await buildLorebookChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: group,
         characters: {'a': a, 'b': b},
         replyCharacterId: 'a',
@@ -178,6 +184,7 @@ void main() {
         'shared',
         'a-only',
         'chat',
+        '用户名称：我\n用户简介：',
       ]);
       expect(
         () => result.lorebookSources['shared']!.clear(),
@@ -207,6 +214,11 @@ void main() {
         ],
       );
       final result = await buildLorebookChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: chat,
         characters: {'a': AssistantCharacter(id: 'a', name: '甲', prompt: '角色')},
         globalLorebookIds: ['book'],
@@ -234,6 +246,7 @@ void main() {
         '{{char}}',
         '角色',
         'after',
+        '用户名称：我\n用户简介：',
         'deep',
         'A',
         'B',
@@ -243,10 +256,15 @@ void main() {
         'tail',
       ]);
       expect(result.messages.first.role, api.ChatRole.user);
-      expect(result.messages[7].role, api.ChatRole.assistant);
+      expect(result.messages[8].role, api.ChatRole.assistant);
       expect(result.diagnostics, isEmpty);
       expect(chat.messages.map((m) => m.content), ['A', 'partial', 'B', 'C']);
       final empty = await buildLorebookChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: conversation(),
         characters: {'a': AssistantCharacter(id: 'a', name: '甲')},
         globalLorebookIds: ['b'],
@@ -261,7 +279,7 @@ void main() {
           ),
         ]),
       );
-      expect(empty.messages.map((m) => m.text), ['0', '5']);
+      expect(empty.messages.map((m) => m.text), ['用户名称：我\n用户简介：', '0', '5']);
     },
   );
 
@@ -273,6 +291,11 @@ void main() {
       final a = AssistantCharacter(id: 'a', name: '甲', prompt: '原设定');
       final characters = {'a': a};
       final resultFuture = buildLorebookChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: conversation(
           messages: [
             message('A'),
@@ -306,6 +329,7 @@ void main() {
       release.complete();
       expect((await resultFuture).messages.map((m) => m.text), [
         '原设定',
+        '用户名称：我\n用户简介：',
         'A',
         'tail',
       ]);
@@ -316,6 +340,11 @@ void main() {
     'missing books, empty entries and unavailable positions produce diagnostics',
     () async {
       final result = await buildLorebookChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: conversation(),
         characters: {'a': AssistantCharacter(id: 'a', name: '甲')},
         globalLorebookIds: ['missing', 'book'],
@@ -360,12 +389,17 @@ void main() {
       EntityLoadIssue('bad', const FormatException('损坏'), StackTrace.current),
     ]);
     Future<dynamic> build(List<String> ids) => buildLorebookChatContext(
+      group: ChatGroup(
+        id: 'group-definition',
+        name: '群',
+        memberCharacterIds: ['a', 'b', 'gone'],
+      ),
       conversation: conversation(),
       characters: {'a': AssistantCharacter(id: 'a', name: '甲')},
       lorebooks: collection,
       globalLorebookIds: ids,
     );
-    expect((await build([])).messages, isEmpty);
+    expect((await build([])).messages.map((m) => m.text), ['用户名称：我\n用户简介：']);
     await expectLater(
       build(['bad']),
       throwsA(

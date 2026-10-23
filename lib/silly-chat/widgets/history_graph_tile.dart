@@ -98,8 +98,7 @@ class HistoryGraphTile extends StatelessWidget {
                                       size: 20,
                                       color: colors.surface,
                                     )
-                                    : message.sender is CharacterSender &&
-                                        character != null
+                                    : character != null
                                     ? CharacterAvatar(
                                       character: character,
                                       radius: 12,

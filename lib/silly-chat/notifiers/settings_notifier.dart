@@ -32,6 +32,10 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setThemeMode(AppThemeMode mode) =>
       _change((settings) => settings.copyWith(themeMode: mode));
 
+  /// 用户角色的存在性由 CharacterNotifier 在同一个角色修改队列中校验。
+  Future<void> setActiveUserCharacter(String id) =>
+      _change((settings) => settings.copyWith(activeUserCharacterId: id));
+
   Future<void> setGlobalLorebookIds(Iterable<String> ids) {
     final snapshot = List<String>.of(ids);
     return _change(

@@ -14,6 +14,7 @@ class AppSidebar extends StatelessWidget {
     this.onOpenSettings,
     this.onOpenLorebooks,
     this.onOpenWorkspace,
+    this.userRoleButton,
   });
 
   final VoidCallback onNewChat;
@@ -22,6 +23,7 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenLorebooks;
   final VoidCallback? onOpenWorkspace;
+  final Widget? userRoleButton;
 
   @override
   Widget build(BuildContext context) {
@@ -130,12 +132,23 @@ class AppSidebar extends StatelessWidget {
                 ),
               ),
               const Divider(height: 1),
-              ListTile(
-                key: const ValueKey('open-settings'),
-                enabled: onOpenSettings != null,
-                onTap: onOpenSettings,
-                leading: const Icon(Icons.settings_outlined),
-                title: const Text('设置'),
+              Row(
+                children: [
+                  Expanded(
+                    child: ListTile(
+                      key: const ValueKey('open-settings'),
+                      enabled: onOpenSettings != null,
+                      onTap: onOpenSettings,
+                      leading: const Icon(Icons.settings_outlined),
+                      title: const Text('设置'),
+                    ),
+                  ),
+                  if (userRoleButton != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 16),
+                      child: userRoleButton!,
+                    ),
+                ],
               ),
             ],
           ),

@@ -1,5 +1,6 @@
 import '../api/chat_message.dart' as api;
 import '../models/character.dart';
+import '../models/chat_group.dart';
 import '../models/conversation.dart';
 import '../models/message.dart';
 import '../models/preset.dart';
@@ -30,7 +31,8 @@ const promptVariables = <String, String>{
   'prompt': '角色提示词',
   'brief': '完整角色简介（助手为空）',
   'relations': '指向会话内其他成员的关系描述',
-  'user': '当前用户显示名（我）',
+  'user': '当前用户角色名称',
+  'user_brief': '当前用户角色简介',
   'time': '请求开始时的本地时间',
 };
 
@@ -54,8 +56,10 @@ const promptVariables = <String, String>{
 }
 
 /// 筛选和插入共用同一套目标角色、重生成截断及完整消息选择规则。
-({Character target, List<Message> history}) selectChatHistory({
+({Character target, List<Message> history, List<String> memberIds})
+selectChatHistory({
   required Conversation conversation,
+  ChatGroup? group,
   required Map<String, Character> characters,
   String? replyCharacterId,
   String? regenerateMessageId,
@@ -79,14 +83,22 @@ const promptVariables = <String, String>{
     DirectConversation(:final characterId) => characterId,
     GroupConversation() => throw ArgumentError('群聊必须指定回复成员'),
   };
-  if (!conversation.characterIds.contains(targetId))
-    throw StateError('回复角色不是会话成员');
+  final memberIds = switch (conversation) {
+    DirectConversation(:final characterId) => [characterId],
+    GroupConversation(:final groupId) =>
+      group?.id == groupId
+          ? group!.memberCharacterIds
+          : throw StateError('缺少匹配的群聊定义: $groupId'),
+  };
+  if (!memberIds.contains(targetId)) throw StateError('回复角色不是会话成员');
   final target = characters[targetId];
   if (target == null || target.id != targetId)
     throw StateError('回复角色不存在: $targetId');
+  if (target.isUser) throw StateError('用户角色不能作为回复角色');
 
   return (
     target: target,
+    memberIds: List.unmodifiable(memberIds),
     history: List.unmodifiable([
       for (final message in history)
         if (message.state == MessageState.complete) message,
@@ -97,7 +109,9 @@ const promptVariables = <String, String>{
 /// 兼容不需要世界书诊断的文本/图片预检查调用。
 List<api.ChatMessage> buildChatContext({
   required Conversation conversation,
+  ChatGroup? group,
   required Map<String, Character> characters,
+  RoleplayCharacter? userCharacter,
   String? replyCharacterId,
   String? regenerateMessageId,
   Preset? preset,
@@ -107,7 +121,9 @@ List<api.ChatMessage> buildChatContext({
 }) =>
     buildChatContextResult(
       conversation: conversation,
+      group: group,
       characters: characters,
+      userCharacter: userCharacter,
       replyCharacterId: replyCharacterId,
       regenerateMessageId: regenerateMessageId,
       preset: preset,
@@ -119,7 +135,9 @@ List<api.ChatMessage> buildChatContext({
 /// 按预设顺序展开，不合并消息或修改历史正文。所有深度基于未注入的历史。
 ChatContextResult buildChatContextResult({
   required Conversation conversation,
+  ChatGroup? group,
   required Map<String, Character> characters,
+  RoleplayCharacter? userCharacter,
   String? replyCharacterId,
   String? regenerateMessageId,
   Preset? preset,
@@ -129,6 +147,7 @@ ChatContextResult buildChatContextResult({
 }) {
   final selected = selectChatHistory(
     conversation: conversation,
+    group: group,
     characters: characters,
     replyCharacterId: replyCharacterId,
     regenerateMessageId: regenerateMessageId,
@@ -137,10 +156,17 @@ ChatContextResult buildChatContextResult({
   final targetId = target.id;
   final history = selected.history;
 
-  final group = conversation is GroupConversation;
+  final isGroup = conversation is GroupConversation;
+  if (userCharacter != null && !userCharacter.isUser) {
+    throw ArgumentError('当前用户身份必须是用户角色');
+  }
   String nameOf(MessageSender sender) => switch (sender) {
     UserSender(:final userId) =>
-      userId == UserSender.selfId ? '我' : '用户 $userId',
+      userId == UserSender.selfId
+          ? '我'
+          : characters[userId]?.isUser == true
+          ? characters[userId]!.name
+          : '用户角色已删除 $userId',
     CharacterSender(:final characterId) =>
       characters[characterId]?.name ?? '角色已删除 $characterId',
   };
@@ -155,7 +181,7 @@ ChatContextResult buildChatContextResult({
         replayTools: target is AssistantCharacter,
         imageForId: imageForId,
         prefix:
-            group
+            isGroup
                 ? '[${nameOf(message.sender)} | ${switch (message.sender) {
                   UserSender(:final userId) => userId,
                   CharacterSender(:final characterId) => characterId,
@@ -174,22 +200,24 @@ ChatContextResult buildChatContextResult({
             ? [
               for (final relation in target.relations)
                 if (relation.targetCharacterId != targetId &&
-                    conversation.characterIds.contains(
-                      relation.targetCharacterId,
-                    ) &&
+                    selected.memberIds.contains(relation.targetCharacterId) &&
                     characters.containsKey(relation.targetCharacterId))
                   '${characters[relation.targetCharacterId]!.name}（${relation.targetCharacterId}）：${relation.description}',
             ].join('\n')
             : '',
-    'user': '我',
+    'user': userCharacter?.name ?? '我',
+    'user_brief': userCharacter?.brief ?? '',
     'time':
         '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}:${two(time.second)}',
   };
   final messages = <api.ChatMessage>[
-    if (group)
+    if (isGroup)
       api.ChatMessage.text(
         api.ChatRole.system,
-        '这是群聊。只以 ${target.name}（角色 ID：${target.id}）的身份发言，不代替其他成员回复。',
+        [
+          '这是群聊。只以 ${target.name}（角色 ID：${target.id}）的身份发言，不代替其他成员回复。',
+          if (group!.prompt.trim().isNotEmpty) group.prompt,
+        ].join('\n\n'),
       ),
   ];
   final prompts = (preset ?? Preset.builtIn(target.kind)).entries;

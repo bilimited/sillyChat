@@ -166,7 +166,9 @@ class Preset extends NamedEntity {
     return Preset(
       id: json['id'] as String,
       name: json['name'] as String,
-      entries: builtIn(CharacterKind.assistant).entries,
+      entries: builtIn(
+        CharacterKind.assistant,
+      ).entries.where((e) => e.id != 'user_character'),
     );
   }
 
@@ -198,6 +200,11 @@ class Preset extends NamedEntity {
           name: '人物关系',
           content: '{{relations}}',
         ),
+      const TextPromptEntry(
+        id: 'user_character',
+        name: '用户角色',
+        content: '用户名称：{{user}}\n用户简介：{{user_brief}}',
+      ),
       const HistoryPromptEntry(id: 'history', name: '聊天历史'),
     ],
   );

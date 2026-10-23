@@ -251,7 +251,7 @@ void main() {
       expect(await file.readAsString(), original);
       await repository.save(loaded);
       final saved = jsonDecode(await file.readAsString());
-      expect(saved['schemaVersion'], 8);
+      expect(saved['schemaVersion'], 9);
       expect(saved['nodes']['reply'].containsKey('content'), isFalse);
       await store.write('conversations', 'chat', old, schemaVersion: 8);
       final malformed = await file.readAsString();

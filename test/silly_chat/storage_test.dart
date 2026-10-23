@@ -164,7 +164,13 @@ void main() {
       final created = await notifier.createAssistant('原名');
       await notifier.save(created.copyWith(name: '改名'));
       expect(
-        container.read(charactersProvider).requireValue.items.single.name,
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser)
+            .single
+            .name,
         '改名',
       );
 
@@ -177,7 +183,13 @@ void main() {
         throwsA(isA<FileSystemException>()),
       );
       expect(
-        container.read(charactersProvider).requireValue.items.single.name,
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser)
+            .single
+            .name,
         '改名',
       );
       expect((await CharacterRepository(store).get(created.id))!.name, '改名');
@@ -185,11 +197,24 @@ void main() {
       await notifier.save(created.copyWith(name: '重试'));
       await notifier.reload();
       expect(
-        container.read(charactersProvider).requireValue.items.single.name,
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser)
+            .single
+            .name,
         '重试',
       );
       await notifier.delete(created.id);
-      expect(container.read(charactersProvider).requireValue.items, isEmpty);
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser),
+        isEmpty,
+      );
     },
   );
 
@@ -198,6 +223,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         characterRepositoryProvider.overrideWith((ref) async => repository),
+        dataDirectoryProvider.overrideWith((ref) async => directory),
       ],
       retry: (_, __) => null,
     );
@@ -207,7 +233,14 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     await container.read(charactersProvider.notifier).reload();
-    expect(container.read(charactersProvider).requireValue.items, isEmpty);
+    expect(
+      container
+          .read(charactersProvider)
+          .requireValue
+          .items
+          .where((c) => !c.isUser),
+      isEmpty,
+    );
   });
 
   test(

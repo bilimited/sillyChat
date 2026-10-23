@@ -215,9 +215,9 @@ void main() {
         regenerateMessageId: 'answer',
         imageForId: ChatImages.reference,
       );
-      expect(request.single.parts.single, isA<api.ImagePart>());
+      expect(request.last.parts.single, isA<api.ImagePart>());
       expect(
-        (request.single.parts.single as api.ImagePart).url,
+        (request.last.parts.single as api.ImagePart).url,
         endsWith(':selected'),
       );
       expect(
@@ -232,7 +232,7 @@ void main() {
         buildChatContext(
           conversation: conversation,
           characters: {'role': character},
-        ).first.text,
+        ).firstWhere((m) => m.role == api.ChatRole.user).text,
         '[图片：selected]',
       );
       expect(

@@ -314,14 +314,32 @@ void main() {
       await tester.tap(key('confirm-lorebook-selection'));
       await tester.pumpAndSettle();
       expect(key('character-lorebook-book'), findsOneWidget);
-      expect(container.read(charactersProvider).requireValue.items, isEmpty);
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .where((c) => !c.isUser),
+        isEmpty,
+      );
       await tester.tap(key('save-character'));
       await waitFor(
         tester,
-        () => container.read(charactersProvider).requireValue.items.isNotEmpty,
+        () =>
+            container
+                .read(charactersProvider)
+                .requireValue
+                .items
+                .where((c) => !c.isUser)
+                .isNotEmpty,
       );
       final saved =
-          container.read(charactersProvider).requireValue.items.single;
+          container
+              .read(charactersProvider)
+              .requireValue
+              .items
+              .where((c) => !c.isUser)
+              .single;
       final persisted = await tester.runAsync(
         () async => (await container.read(
           characterRepositoryProvider.future,
@@ -371,6 +389,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
+            .where((c) => !c.isUser)
             .single
             .lorebookIds,
         ['missing'],

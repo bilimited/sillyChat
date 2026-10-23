@@ -130,10 +130,19 @@ class _ChatHistoryPageState extends ConsumerState<ChatHistoryPage> {
                   final row = graph.rows[index];
                   final message = row.message;
                   final sender = message?.sender;
-                  final character =
-                      sender is CharacterSender
-                          ? characters[sender.characterId]
-                          : null;
+                  final character = switch (sender) {
+                    CharacterSender(:final characterId) =>
+                      characters[characterId],
+                    UserSender(:final userId) => characters[userId],
+                    null => null,
+                  };
+                  final presentation =
+                      sender == null
+                          ? null
+                          : MessagePresentation.resolve(
+                            sender: sender,
+                            character: character,
+                          );
                   return HistoryGraphTile(
                     key: ValueKey(
                       message == null
@@ -144,14 +153,8 @@ class _ChatHistoryPageState extends ConsumerState<ChatHistoryPage> {
                     graphWidth: graphWidth,
                     colorsByNode: colorsByNode,
                     activeNodeIds: activeIds,
-                    senderName:
-                        sender == null
-                            ? '对话开始前'
-                            : MessagePresentation.resolve(
-                              sender: sender,
-                              character: character,
-                            ).name,
-                    character: character,
+                    senderName: presentation?.name ?? '对话开始前',
+                    character: presentation?.character,
                     selected: message?.id == _selectedId,
                     current: message?.id == cursor,
                     onTap: () {
@@ -278,8 +281,11 @@ class _ChatHistoryPageState extends ConsumerState<ChatHistoryPage> {
     }
     final selectedMessage = selected?.message;
     final sender = selectedMessage?.sender;
-    final character =
-        sender is CharacterSender ? characters[sender.characterId] : null;
+    final character = switch (sender) {
+      CharacterSender(:final characterId) => characters[characterId],
+      UserSender(:final userId) => characters[userId],
+      null => null,
+    };
     final name =
         sender == null
             ? '对话开始前'

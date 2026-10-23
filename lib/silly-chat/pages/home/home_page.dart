@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../notifiers/character_notifier.dart';
+import '../../widgets/character_avatar.dart';
+import '../character/user_character_list_page.dart';
 import '../../widgets/app_sidebar.dart';
 import '../../widgets/conversation_history.dart';
 import '../character/character_list_page.dart';
@@ -61,6 +65,24 @@ class _HomePageState extends State<HomePage> {
       onNewChat: () => _select(),
       onOpenCharacters: _openCharacters,
       onOpenSettings: _openSettings,
+      userRoleButton: Consumer(
+        builder: (context, ref, _) {
+          final user = ref.watch(activeUserCharacterProvider).asData?.value;
+          return IconButton(
+            key: const ValueKey('open-user-characters'),
+            tooltip: user == null ? '用户角色' : '用户角色：${user.name}',
+            onPressed: () {
+              _scaffoldKey.currentState?.closeDrawer();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const UserCharacterListPage(),
+                ),
+              );
+            },
+            icon: CharacterAvatar(character: user, radius: 18),
+          );
+        },
+      ),
       onOpenWorkspace: () {
         _scaffoldKey.currentState?.closeDrawer();
         Navigator.of(

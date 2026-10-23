@@ -1,3 +1,4 @@
+import 'package:flutter_example/silly-chat/models/chat_group.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -82,6 +83,11 @@ void main() {
         ],
       );
       final context = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: direct([
           message('{{char}}', const UserSender()),
           message('历史回复', const CharacterSender('a')),
@@ -113,6 +119,11 @@ void main() {
       );
       expect(
         buildChatContext(
+          group: ChatGroup(
+            id: 'group-definition',
+            name: '群',
+            memberCharacterIds: ['a', 'b', 'gone'],
+          ),
           conversation: direct([message('隐藏', const UserSender())]),
           characters: {'a': assistant},
           preset: disabled,
@@ -141,10 +152,15 @@ void main() {
         name: '群聊',
         createdAt: time,
         updatedAt: time,
-        memberCharacterIds: ['a', 'b', 'gone'],
+        groupId: 'group-definition',
         messages: [message('问题', const UserSender())],
       );
       final context = buildChatContext(
+        group: ChatGroup(
+          id: 'group-definition',
+          name: '群',
+          memberCharacterIds: ['a', 'b', 'gone'],
+        ),
         conversation: group,
         characters: {
           'a': character,
@@ -377,9 +393,9 @@ void main() {
           (await store.read(
             'settings',
             'app',
-            supportedVersions: {5},
+            supportedVersions: {6},
           ))!['schemaVersion'],
-          5,
+          6,
         );
       },
     );

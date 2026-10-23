@@ -136,7 +136,7 @@ void main() {
       await repo.save(
         legacy.copyWith(toolPermissions: const ToolPermissions.none()),
       );
-      expect(jsonDecode(await file.readAsString())['schemaVersion'], 4);
+      expect(jsonDecode(await file.readAsString())['schemaVersion'], 5);
       expect((await repo.get('legacy'))!.toolPermissions.toolIds, isEmpty);
       expect((await repo.get('legacy'))!.toolPermissions.allTools, isFalse);
       for (final fields in [

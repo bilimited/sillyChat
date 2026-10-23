@@ -70,7 +70,7 @@ sealed class Conversation extends NamedEntity {
         updatedAt: updatedAt,
         history: history,
         lorebookIds: (json['lorebookIds'] as List).cast<String>(),
-        memberCharacterIds: (json['memberCharacterIds'] as List).cast<String>(),
+        groupId: json['groupId'] as String,
       ),
       _ => throw FormatException('未知会话模式: ${json['mode']}'),
     };
@@ -141,21 +141,19 @@ final class GroupConversation extends Conversation {
     super.messages,
     super.history,
     super.lorebookIds,
-    required Iterable<String> memberCharacterIds,
-  }) : memberCharacterIds = List.unmodifiable(memberCharacterIds) {
-    if (this.memberCharacterIds.any((id) => id.trim().isEmpty) ||
-        this.memberCharacterIds.toSet().length !=
-            this.memberCharacterIds.length) {
-      throw const FormatException('群成员 ID 不能为空或重复');
-    }
+    required this.groupId,
+  }) {
+    if (groupId.trim().isEmpty) throw const FormatException('群聊 ID 不能为空');
   }
 
-  final List<String> memberCharacterIds;
+  final String groupId;
 
   @override
   ConversationMode get mode => ConversationMode.group;
+
+  /// 群成员属于群聊定义，会话不缓存成员。
   @override
-  List<String> get characterIds => memberCharacterIds;
+  List<String> get characterIds => const [];
 
   @override
   GroupConversation copyWith({
@@ -163,7 +161,6 @@ final class GroupConversation extends Conversation {
     DateTime? updatedAt,
     MessageHistory? history,
     Iterable<String>? lorebookIds,
-    Iterable<String>? memberCharacterIds,
   }) => GroupConversation(
     id: id,
     name: name ?? this.name,
@@ -171,14 +168,11 @@ final class GroupConversation extends Conversation {
     updatedAt: updatedAt ?? this.updatedAt,
     history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
-    memberCharacterIds: memberCharacterIds ?? this.memberCharacterIds,
+    groupId: groupId,
   );
 
   @override
-  Map<String, dynamic> toJson() => {
-    ...super.toJson(),
-    'memberCharacterIds': memberCharacterIds,
-  };
+  Map<String, dynamic> toJson() => {...super.toJson(), 'groupId': groupId};
 }
 
 /// 从会话派生的可重建摘要，不包含历史消息。
@@ -187,6 +181,7 @@ final class ConversationSummary extends NamedEntity {
     required super.id,
     required super.name,
     required this.mode,
+    this.groupId,
     required Iterable<String> characterIds,
     required this.updatedAt,
     required this.messageCount,
@@ -203,13 +198,19 @@ final class ConversationSummary extends NamedEntity {
         count < 0 ||
         ids.any((id) => id.trim().isEmpty) ||
         ids.toSet().length != ids.length ||
-        (mode == ConversationMode.direct && ids.length != 1)) {
+        (mode == ConversationMode.direct &&
+            (ids.length != 1 || json['groupId'] != null)) ||
+        (mode == ConversationMode.group &&
+            (ids.isNotEmpty ||
+                json['groupId'] is! String ||
+                (json['groupId'] as String).trim().isEmpty))) {
       throw const FormatException('无效会话摘要');
     }
     return ConversationSummary._(
       id: id,
       name: json['name'] as String,
       mode: mode,
+      groupId: json['groupId'] as String?,
       characterIds: ids,
       updatedAt: DateTime.parse(json['updatedAt'] as String).toUtc(),
       messageCount: count,
@@ -221,6 +222,7 @@ final class ConversationSummary extends NamedEntity {
   ConversationSummary.fromConversation(Conversation conversation)
     : mode = conversation.mode,
       characterIds = List.unmodifiable(conversation.characterIds),
+      groupId = conversation is GroupConversation ? conversation.groupId : null,
       updatedAt = conversation.updatedAt,
       messageCount = conversation.messages.length,
       lastMessage =
@@ -233,6 +235,7 @@ final class ConversationSummary extends NamedEntity {
       super(id: conversation.id, name: conversation.name);
 
   final ConversationMode mode;
+  final String? groupId;
   final List<String> characterIds;
   final DateTime updatedAt;
   final int messageCount;
@@ -247,6 +250,7 @@ final class ConversationSummary extends NamedEntity {
   Map<String, dynamic> toJson() => {
     ...super.toJson(),
     'mode': mode.name,
+    if (groupId != null) 'groupId': groupId,
     'characterIds': characterIds,
     'updatedAt': updatedAt.toIso8601String(),
     'messageCount': messageCount,
