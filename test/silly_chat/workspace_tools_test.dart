@@ -190,6 +190,40 @@ void main() {
   );
 
   test(
+    'short API names keep existing grants and legacy call names working',
+    () async {
+      expect((await tools.definitions('assistant')).map((d) => d.name), [
+        'list_files',
+        'read_file',
+        'write_file',
+        'create_directory',
+        'move',
+        'delete',
+      ]);
+      await grant(
+        ToolPermissions(allTools: false, toolIds: ['workspace_read']),
+      );
+      await repository.saveText('test.md', '正文');
+      expect(
+        (await tools.execute('assistant', 'read_file', {
+          'path': 'test.md',
+        }))['text'],
+        '正文',
+      );
+      expect((await call('read', {'path': 'test.md'}))['text'], '正文');
+      expect(
+        code(
+          await tools.execute('assistant', 'write_file', {
+            'path': 'test.md',
+            'text': '拒绝',
+          }),
+        ),
+        'permission_denied',
+      );
+    },
+  );
+
+  test(
     'six tools mutate shared files and publish changes; writes need current revision',
     () async {
       final before = container.read(workspaceProvider);
@@ -258,8 +292,8 @@ void main() {
         ),
       );
       expect((await tools.definitions('assistant')).map((d) => d.name), [
-        'workspace_list',
-        'workspace_read',
+        'list_files',
+        'read_file',
       ]);
       final root = await call('list', {'path': '.'});
       expect(root['entries'], [
@@ -326,6 +360,31 @@ void main() {
       expect((await repository.list('.')).entries, isEmpty);
     },
   );
+
+  test('queued tool cancellation preserves the original file', () async {
+    final original = await repository.saveText('queued.md', '原文');
+    final paused = _PausedRepository(WorkspaceFileStore(directory));
+    repository = paused;
+    var cancelled = false;
+    final operation = tools.executeCall(
+      'assistant',
+      ToolCallPart(
+        id: 'queued',
+        name: 'workspace_write',
+        arguments: jsonEncode({
+          'path': 'queued.md',
+          'text': '不能写入',
+          'expectedRevision': original.revision,
+        }),
+      ),
+      isCancelled: () => cancelled,
+    );
+    await paused.entered.future;
+    cancelled = true;
+    paused.resume.complete();
+    expect(code(await operation), 'cancelled');
+    expect((await repository.readText('queued.md')).text, '原文');
+  });
 
   test(
     'revocation just before replacement preserves the original and clears staging',

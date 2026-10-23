@@ -1,3 +1,6 @@
+import 'message_part.dart';
+export 'message_part.dart';
+
 /// 业务身份，不包含模型请求中的 ChatRole 或界面样式。
 sealed class MessageSender {
   const MessageSender();
@@ -66,14 +69,25 @@ final class Message {
   Message({
     required this.id,
     required this.sender,
-    required this.content,
+    String? content,
+    Iterable<MessagePart>? parts,
     required DateTime createdAt,
     this.parentId,
     this.state = MessageState.complete,
     this.contextUsage,
     Iterable<String> attachmentIds = const [],
   }) : createdAt = createdAt.toUtc(),
-       attachmentIds = List.unmodifiable(attachmentIds) {
+       parts = List.unmodifiable(
+         parts ??
+             [
+               if (content != null && content.isNotEmpty)
+                 MessageTextPart(content),
+               for (final id in attachmentIds) MessageImagePart(id),
+             ],
+       ) {
+    if (parts != null && (content != null || attachmentIds.isNotEmpty)) {
+      throw ArgumentError('内容块与便捷文本/图片参数不能同时提供');
+    }
     if (id.trim().isEmpty) throw const FormatException('消息 ID 不能为空');
     final senderId = switch (sender) {
       UserSender(:final userId) => userId,
@@ -89,13 +103,46 @@ final class Message {
         )) {
       throw const FormatException('图片附件 ID 必须合法且唯一');
     }
+    final rounds = this.parts.whereType<MessageToolRoundPart>();
+    if (sender is UserSender &&
+        this.parts.any(
+          (p) => p is MessageToolRoundPart || p is MessageReasoningPart,
+        )) {
+      throw const FormatException('用户消息不能包含工具轮次或推理数据');
+    }
+    if (state == MessageState.complete && rounds.any((r) => !r.complete)) {
+      throw const FormatException('完整消息不能包含未完成的工具调用');
+    }
+    final calls =
+        rounds
+            .expand((r) => r.calls)
+            .where((c) => c.isComplete)
+            .map((c) => c.id)
+            .toList();
+    if (state == MessageState.complete && calls.toSet().length != calls.length)
+      throw const FormatException('工具调用 ID 重复');
   }
 
   final String id;
   final String? parentId;
   final MessageSender sender;
-  final String content;
-  final List<String> attachmentIds;
+  final List<MessagePart> parts;
+
+  /// 兼容文本消费者的派生视图，不另存一份正文。
+  String get content =>
+      parts
+          .map(
+            (p) => switch (p) {
+              MessageTextPart(:final text) => text,
+              MessageToolRoundPart(:final text) => text,
+              _ => '',
+            },
+          )
+          .join();
+  String get text => content;
+  List<String> get attachmentIds => List.unmodifiable(
+    parts.whereType<MessageImagePart>().map((p) => p.attachmentId),
+  );
   final DateTime createdAt;
 
   /// 生成中的检查点和中断输出不作为完整的助手历史发送。
@@ -106,8 +153,9 @@ final class Message {
     id: json['id'] as String,
     parentId: json['parentId'] as String?,
     sender: MessageSender.fromJson(json['sender'] as Map<String, dynamic>),
-    content: json['content'] as String,
-    attachmentIds: (json['attachmentIds'] as List? ?? const []).cast<String>(),
+    parts: (json['parts'] as List).map(
+      (p) => MessagePart.fromJson(p as Map<String, dynamic>),
+    ),
     createdAt: DateTime.parse(json['createdAt'] as String),
     state: MessageState.values.byName(json['state'] as String? ?? 'complete'),
     contextUsage:
@@ -122,8 +170,7 @@ final class Message {
     'id': id,
     'parentId': parentId,
     'sender': sender.toJson(),
-    'content': content,
-    'attachmentIds': attachmentIds,
+    'parts': parts.map((p) => p.toJson()).toList(),
     'createdAt': createdAt.toIso8601String(),
     'state': state.name,
     if (contextUsage != null) 'contextUsage': contextUsage!.toJson(),
@@ -134,10 +181,15 @@ final class Message {
     id: id,
     sender: sender,
     createdAt: createdAt,
-    content: content ?? this.content,
+    parts:
+        content == null
+            ? parts
+            : [
+              MessageTextPart(content),
+              for (final id in attachmentIds) MessageImagePart(id),
+            ],
     parentId:
         identical(parentId, _unchanged) ? this.parentId : parentId as String?,
-    attachmentIds: attachmentIds,
     state: state,
     contextUsage: contextUsage,
   );

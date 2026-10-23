@@ -1,6 +1,6 @@
 import '../api/chat_request.dart';
 
-/// ID 同时用于持久化授权和 API function name，重命名需要显式迁移。
+/// 授权 ID 保持稳定，对模型使用简短的功能名称。
 abstract final class WorkspaceToolDefinitions {
   static const labels = {
     'workspace_list': '列出文件',
@@ -11,9 +11,25 @@ abstract final class WorkspaceToolDefinitions {
     'workspace_delete': '删除文件或空目录',
   };
 
+  static const names = {
+    'workspace_list': 'list_files',
+    'workspace_read': 'read_file',
+    'workspace_write': 'write_file',
+    'workspace_mkdir': 'create_directory',
+    'workspace_move': 'move',
+    'workspace_delete': 'delete',
+  };
+
+  static String nameForId(String id) => names[id] ?? id;
+
+  /// 旧名称仍可解析，已有授权及历史记录无需改写。
+  static String idForName(String name) =>
+      names.entries.where((entry) => entry.value == name).firstOrNull?.key ??
+      name;
+
   static const _path = {
     'type': 'string',
-    'description': '创作空间相对路径，以 / 分隔；根目录为 .',
+    'description': '相对路径，以 / 分隔，. 表示根目录。',
   };
   static Map<String, dynamic> _integer(int minimum, int maximum) => {
     'type': 'integer',
@@ -26,7 +42,7 @@ abstract final class WorkspaceToolDefinitions {
     Map<String, dynamic> properties,
     List<String> required,
   ) => ToolDefinition(
-    name: id,
+    name: nameForId(id),
     description: description,
     parameters: {
       'type': 'object',
@@ -39,7 +55,7 @@ abstract final class WorkspaceToolDefinitions {
   static final List<ToolDefinition> all = List.unmodifiable([
     _define(
       'workspace_list',
-      '列出授权范围内的直属文件和目录。不会递归。offset 默认 0，limit 默认 200。',
+      '列出目录中的文件和子目录。',
       {
         'path': _path,
         'offset': _integer(0, 2147483647),
@@ -49,7 +65,7 @@ abstract final class WorkspaceToolDefinitions {
     ),
     _define(
       'workspace_read',
-      '读取 UTF-8 文本及整个文件的 revision。offset 和 limit 以 Unicode 码点计数，默认 0 / 8000；分页读取，文本最多 2 MB。',
+      '读取文本文件的内容和版本。',
       {
         'path': _path,
         'offset': _integer(0, 2147483647),
@@ -59,31 +75,24 @@ abstract final class WorkspaceToolDefinitions {
     ),
     _define(
       'workspace_write',
-      '写入完整 UTF-8 文本，最多 2 MB。新建时省略 expectedRevision；覆盖必须提供最近读取的 revision。冲突时先重新读取，不能强制覆盖。',
+      '新建或更新文本文件。',
       {
         'path': _path,
         'text': {'type': 'string'},
-        'expectedRevision': {'type': 'string', 'pattern': '^[a-f0-9]{64}\$'},
+        'expectedRevision': {
+          'type': 'string',
+          'description': '更新文件时填写读取时返回的版本；新建文件时省略。',
+        },
       },
       ['path', 'text'],
     ),
-    _define(
-      'workspace_mkdir',
-      '新建一个目录；父目录必须存在，不覆盖同名项目。',
-      {'path': _path},
-      ['path'],
-    ),
+    _define('workspace_mkdir', '创建目录。', {'path': _path}, ['path']),
     _define(
       'workspace_move',
-      '移动或重命名文件或目录；目标父目录必须存在，不覆盖目标。禁止移动包含被禁止目录的子树。',
+      '移动或重命名文件或目录。',
       {'source': _path, 'destination': _path},
       ['source', 'destination'],
     ),
-    _define(
-      'workspace_delete',
-      '永久删除文件或空目录。不能删除根目录或非空目录。',
-      {'path': _path},
-      ['path'],
-    ),
+    _define('workspace_delete', '删除文件或空目录。', {'path': _path}, ['path']),
   ]);
 }

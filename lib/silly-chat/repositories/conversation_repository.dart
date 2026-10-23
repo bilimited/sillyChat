@@ -35,11 +35,34 @@ class ConversationRepository extends EntityRepository<Conversation> {
   Map<String, String> _fingerprints = {};
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
   @override
-  Set<int> get supportedVersions => const {6, 7};
+  Set<int> get supportedVersions => const {6, 7, 8};
   @override
-  Conversation decode(Map<String, dynamic> json) => Conversation.fromJson(json);
+  Conversation decode(Map<String, dynamic> json) {
+    if (json['schemaVersion'] == 6 || json['schemaVersion'] == 7) {
+      json = {
+        ...json,
+        'nodes': {
+          for (final entry in (json['nodes'] as Map<String, dynamic>).entries)
+            entry.key: _upgradeMessage(entry.value as Map<String, dynamic>),
+        },
+      };
+    }
+    return Conversation.fromJson(json);
+  }
+
+  Map<String, dynamic> _upgradeMessage(Map<String, dynamic> json) {
+    final text = json['content'] as String;
+    final ids = (json['attachmentIds'] as List? ?? const []).cast<String>();
+    return {
+      ...json,
+      'parts': [
+        if (text.isNotEmpty) {'type': 'text', 'text': text},
+        for (final id in ids) {'type': 'image', 'attachmentId': id},
+      ],
+    };
+  }
 
   // 不同会话共用索引，整个“读取/修改摘要—保存”必须串行。
   Future<T> _serial<T>(Future<T> Function() action) {

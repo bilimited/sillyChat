@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/character.dart';
 import '../models/message.dart';
 import 'character_avatar.dart';
-import 'message_markdown.dart';
-import 'image_attachments.dart';
+import 'message_content.dart';
 import 'message_presentation.dart';
 import 'message_toolbar_anchor.dart';
 
@@ -143,18 +142,9 @@ class MessageBubble extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (message.attachmentIds.isNotEmpty)
-                                    Padding(
-                                      padding: EdgeInsets.only(
-                                        bottom: message.content.isEmpty ? 0 : 8,
-                                      ),
-                                      child: ImageAttachments(
-                                        ids: message.attachmentIds,
-                                      ),
-                                    ),
-                                  if (message.content.isNotEmpty)
-                                    MessageMarkdown(
-                                      content: message.content,
+                                  if (message.parts.isNotEmpty)
+                                    MessageContent(
+                                      message: message,
                                       onTap: onSelect,
                                       style: TextStyle(
                                         color:
@@ -164,8 +154,7 @@ class MessageBubble extends StatelessWidget {
                                       ),
                                       onTapLink: onTapLink,
                                     ),
-                                  if (message.content.isEmpty &&
-                                      message.attachmentIds.isEmpty &&
+                                  if (message.parts.isEmpty &&
                                       message.state == MessageState.incomplete)
                                     Text(
                                       '未收到回复正文',

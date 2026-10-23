@@ -144,27 +144,23 @@ ChatContextResult buildChatContextResult({
     CharacterSender(:final characterId) =>
       characters[characterId]?.name ?? '角色已删除 $characterId',
   };
+  // 外层长度仍为业务消息数，深度插入永远发生在整条回复之外。
   final historyMessages = [
     for (final message in history)
-      api.ChatMessage(
-        role:
+      expandMessageContent(
+        message,
+        assistant:
             message.sender is CharacterSender &&
-                    (message.sender as CharacterSender).characterId == targetId
-                ? api.ChatRole.assistant
-                : api.ChatRole.user,
-        parts: [
-          if (message.content.isNotEmpty)
-            api.TextPart(
-              group
-                  ? '[${nameOf(message.sender)} | ${switch (message.sender) {
-                    UserSender(:final userId) => userId,
-                    CharacterSender(:final characterId) => characterId,
-                  }}]\n${message.content}'
-                  : message.content,
-            ),
-          for (final id in message.attachmentIds)
-            imageForId?.call(id) ?? api.TextPart('[图片：$id]'),
-        ],
+            (message.sender as CharacterSender).characterId == targetId,
+        replayTools: target is AssistantCharacter,
+        imageForId: imageForId,
+        prefix:
+            group
+                ? '[${nameOf(message.sender)} | ${switch (message.sender) {
+                  UserSender(:final userId) => userId,
+                  CharacterSender(:final characterId) => characterId,
+                }}]\n'
+                : '',
       ),
   ];
   final time = (now ?? DateTime.now()).toLocal();
@@ -249,7 +245,7 @@ ChatContextResult buildChatContextResult({
       case HistoryPromptEntry():
         for (var i = 0; i <= historyMessages.length; i++) {
           messages.addAll(depths[i] ?? const []);
-          if (i < historyMessages.length) messages.add(historyMessages[i]);
+          if (i < historyMessages.length) messages.addAll(historyMessages[i]);
         }
       case LorebookSlotPromptEntry(:final slotKey):
         messages.addAll(slots[slotKey] ?? const []);
@@ -270,4 +266,58 @@ ChatContextResult buildChatContextResult({
     diagnostics: diagnostics,
     lorebookEntries: entries,
   );
+}
+
+/// 仅还原已完成的结构化记录，标签文本永不作为工具协议解释。
+List<api.ChatMessage> expandMessageContent(
+  Message message, {
+  required bool assistant,
+  bool replayTools = true,
+  String prefix = '',
+  api.ChatPart Function(String id)? imageForId,
+}) {
+  final result = <api.ChatMessage>[];
+  var buffer = <api.ChatPart>[if (prefix.isNotEmpty) api.TextPart(prefix)];
+  final role = assistant ? api.ChatRole.assistant : api.ChatRole.user;
+  void flush() {
+    if (buffer.isEmpty) return;
+    result.add(api.ChatMessage(role: role, parts: buffer));
+    buffer = [];
+  }
+
+  for (final part in message.parts) {
+    switch (part) {
+      case MessageTextPart(:final text):
+        buffer.add(api.TextPart(text));
+      case MessageImagePart(:final attachmentId):
+        buffer.add(
+          imageForId?.call(attachmentId) ?? api.TextPart('[图片：$attachmentId]'),
+        );
+      case MessageReasoningPart(:final part):
+        if (assistant && replayTools) buffer.add(part);
+      case MessageToolRoundPart():
+        if (assistant && replayTools) {
+          if (!part.complete) throw const FormatException('不能还原未完成工具轮次');
+          buffer.addAll(part.response.parts);
+          flush();
+          for (final execution in part.executions) {
+            result.add(
+              api.ChatMessage(
+                role: api.ChatRole.tool,
+                parts: [
+                  api.ToolResultPart(execution.callId, execution.output!),
+                ],
+              ),
+            );
+          }
+        } else {
+          if (part.text.isNotEmpty) buffer.add(api.TextPart(part.text));
+          for (final call in part.calls) {
+            buffer.add(api.TextPart('[调用了工具：${call.name}]'));
+          }
+        }
+    }
+  }
+  flush();
+  return result;
 }

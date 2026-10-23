@@ -70,12 +70,16 @@ void main() {
         updatedAt: _time,
         messages: [_node('old', null)],
       );
-      await store.write(
-        'conversations',
-        'chat',
-        conversation.toJson(),
-        schemaVersion: 6,
-      );
+      await store.write('conversations', 'chat', {
+        ...conversation.toJson(),
+        'nodes': {
+          'old': {
+            ...conversation.messages.single.toJson(),
+            'content': 'old',
+            'attachmentIds': [],
+          }..remove('parts'),
+        },
+      }, schemaVersion: 6);
       final file = File('${root.path}/conversations/chat.json');
       final original = await file.readAsString();
       final loaded = (await repository.get('chat'))!;
@@ -83,7 +87,7 @@ void main() {
       expect(loaded.messages.single.contextUsage, isNull);
       expect(await file.readAsString(), original);
       await repository.save(loaded);
-      expect(jsonDecode(await file.readAsString())['schemaVersion'], 7);
+      expect(jsonDecode(await file.readAsString())['schemaVersion'], 8);
     },
   );
 
@@ -201,7 +205,7 @@ void main() {
                 ).readAsString(),
               )
               as Map;
-      expect(saved['schemaVersion'], 7);
+      expect(saved['schemaVersion'], 8);
       expect(saved['cursorNodeId'], 'c');
       expect(saved.containsKey('messages'), isFalse);
       expect(saved.containsKey('branches'), isFalse);

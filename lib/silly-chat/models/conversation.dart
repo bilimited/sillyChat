@@ -255,7 +255,10 @@ final class ConversationSummary extends NamedEntity {
   };
 
   static String _previewText(Message message) =>
-      message.content.trim().isEmpty && message.attachmentIds.isNotEmpty
+      message.content.trim().isEmpty &&
+              message.parts.any((p) => p is MessageToolRoundPart)
+          ? '[工具调用]'
+          : message.content.trim().isEmpty && message.attachmentIds.isNotEmpty
           ? '[图片]'
           : message.content;
 

@@ -26,7 +26,7 @@ flutter run -t lib/silly-chat/main.dart
 
 ## 系统骨架
 
-创作空间的文件管理见下文。它独立于角色与会话，助手工具和权限配置尚未接入。
+创作空间的文件管理见下文。文件由应用统一管理，助手通过各自授权的文件工具访问，并在聊天中展示调用记录。
 
 - `models/`：各模块实体、单例设置及共同的命名实体基类。
 - `repositories/`：各模块数据访问、Repository provider 及共同的列表 Repository。
@@ -56,7 +56,7 @@ await ref.read(charactersProvider.notifier).save(character.copyWith(name: '改�
 final collection = await ref.read(charactersProvider.future);
 ```
 
-数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色写入 `schemaVersion: 4`，预设写入版本 3，服务商和世界书写入版本 2，会话写入版本 7，设置写入版本 5；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
+数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色写入 `schemaVersion: 4`，预设写入版本 3，服务商和世界书写入版本 2，会话写入版本 8，设置写入版本 5；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
 
 ## 创作空间
 
@@ -71,7 +71,7 @@ final collection = await ref.read(charactersProvider.future);
 
 助手编辑页的“工具与文件授权”与其他角色字段一起保存：`allTools: true` 默认允许所有已注册及未来新增工具；关闭后只允许字符串 `toolIds` 中的工具，空列表表示禁用全部。`allowedDirectories` 默认 `["."]`，空列表表示不允许访问文件；`deniedDirectories` 默认 `[]`。目录以相对路径字符串保存，按完整路径段匹配自身及子树，禁止优先；Windows 按不区分大小写比较。界面每行填写一个目录，不支持 glob、设备绝对路径或创作空间外目录。完整角色只读返回空授权，模型没有可写授权字段，v4 角色文件若附带授权字段会报错。用户自己的文件管理不受助手授权限制。
 
-`tools/workspace_tools.dart` 提供 `workspaceToolsProvider`，独立于 API 通信层，尚未接入聊天自动执行循环。由应用传入选定角色的稳定 ID，工具参数不能指定或覆盖身份：
+`tools/workspace_tools.dart` 提供 `workspaceToolsProvider`，独立于 API 通信层，由 ChatNotifier 接入聊天自动执行循环。由应用传入选定角色的稳定 ID，工具参数不能指定或覆盖身份：
 
 ```dart
 final tools = ref.read(workspaceToolsProvider);
@@ -80,18 +80,32 @@ final output = await tools.executeCall(assistantId, completeToolCall);
 // output 为可 JSON 编码的 {ok: true, ...} 或 {ok: false, error: {code, message}}。
 ```
 
-| 工具 ID | 参数与行为 |
-| --- | --- |
-| `workspace_list` | `path`、可选 `offset/limit`；直属列表，默认每页 200，最多 500 |
-| `workspace_read` | `path`、可选 `offset/limit`；UTF-8 正文与整个文件的 SHA-256 `revision`，默认 8000 / 最多 16000 个 Unicode 码点 |
-| `workspace_write` | `path/text`、可选 `expectedRevision`；新建省略版本，覆盖必须传当前版本，不提供强制覆盖 |
-| `workspace_mkdir` | `path`；新建单层目录，父目录必须存在 |
-| `workspace_move` | `source/destination`；移动或重命名，不覆盖目标 |
-| `workspace_delete` | `path`；永久删除文件或空目录，不递归删除 |
+| 模型名称 | 内部授权 ID | 参数与行为 |
+| --- | --- | --- |
+| `list_files` | `workspace_list` | `path`、可选 `offset/limit`；直属列表，默认每页 200，最多 500 |
+| `read_file` | `workspace_read` | `path`、可选 `offset/limit`；UTF-8 正文与整个文件的 SHA-256 `revision`，默认 8000 / 最多 16000 个 Unicode 码点 |
+| `write_file` | `workspace_write` | `path/text`、可选 `expectedRevision`；新建省略版本，覆盖必须传当前版本，不提供强制覆盖 |
+| `create_directory` | `workspace_mkdir` | `path`；新建单层目录，父目录必须存在 |
+| `move` | `workspace_move` | `source/destination`；移动或重命名，不覆盖目标 |
+| `delete` | `workspace_delete` | `path`；永久删除文件或空目录，不递归删除 |
+
+对模型的描述只说明功能，必要的用法放在参数说明中。授权继续使用稳定 ID，已有配置无需迁移；执行器同时识别简短名称和旧名称，历史记录原样保存，回传模型及工具块展示时统一使用简短名称。
 
 工具读取和写入文本最多 2 MB，不暴露系统文件选择器、上传下载接口、任意 File 句柄或设备路径。工具 schema 和执行器都校验参数，未完成的工具调用不执行。工具结果不回传系统异常中的绝对路径；列表隐藏禁止条目及其错误名称，允许列出授权目录的祖先用于导航，但祖先只显示路径和类型。移动同时检查源与目标子树，包含禁止目录的父目录也不能整体移动或删除，防止将受限内容移入允许位置后读取。
 
-执行器每次调用都从唯一角色状态读取当前授权，文件队列开始执行、读取返回和写入替换前再校验；排队期间撤销授权或删除助手会拒绝该操作。已经开始的系统文件操作不会回滚为未发生，外部进程并发限制与文件管理一致。成功修改仍通过 `WorkspaceNotifier` 发布，刷新文件列表并提醒打开的编辑草稿。聊天工具调用循环、工具历史持久化及展示留到阶段 3。
+执行器每次调用都从唯一角色状态读取当前授权，文件队列开始执行、读取返回和写入替换前再校验；排队期间撤销授权或删除助手会拒绝该操作。已经开始的系统文件操作不会回滚为未发生，外部进程并发限制与文件管理一致。成功修改仍通过 `WorkspaceNotifier` 发布，刷新文件列表并提醒打开的编辑草稿。停止生成也会在文件队列与提交前检查取消状态，已提交操作仍记录结果，不回滚。
+
+### 聊天中的工具轮次
+
+`models/message_part.dart` 的 `MessageToolRoundPart` 保存单轮原始 assistant 响应（含正文、推理回传和调用列表）及按调用顺序对应的 `ToolExecution`。调用与结果引用同一个调用 ID，每轮边界明确；连续无正文的轮次也不会合并。整次多轮生成只有一个 `Message` 节点，回溯、历史深度、重试和分支均以整条消息为单位。`<ToolCallResult>` 等正文标签永不解释成调用；角色不能执行工具，用户内容块不能包含工具轮次或推理。
+
+`ChatNotifier` 每轮按助手的当前授权获取定义，等待协议完整结束后顺序执行文件工具，将 JSON 结果以 tool 消息发回模型。工具错误也返回模型，支持修正路径、参数或版本后继续调用。最多执行 10 轮工具调用；下一次模型若仍请求工具，保留待执行记录并明确终止为未完成，不执行超限轮次。模型明确不支持工具时不发送定义。
+
+完整调用列表先保存；每次调用前将 `running` 记录落盘，保存失败禁止开始文件操作；执行后立即等待结果落盘，再开始下一个调用或模型请求。`pending/running/succeeded/failed/uncertain` 区分待执行、执行中、成功、失败和状态未确认。重启读取 `running` 时转换成 `uncertain`，因为文件操作可能已提交但结果尚未保存。任何待执行或未确认调用都不自动续跑。
+
+停止阻止后续调用和仍在排队的操作，已完成的文件修改保留。文件副作用不属于消息树事务：回溯和重新生成不会撤销文件修改；重新生成创建兄弟节点并重新请求模型，不重放历史调用。文件已提交而会话结果保存失败时，内存保留结果并报告保存失败，磁盘可能仍显示状态未确认。
+
+`widgets/message_content.dart` 按内容块顺序展示文本、图片和工具轮次。思考与工具调用共用 `MessageDetailBlock` 的紧凑折叠布局、最多 60 个 Unicode 码点的单行摘要、展开箭头与动画。思考使用思考图标、主色及“思考过程”标题；工具使用终端图标、第三配色和工具名，展开显示格式化 JSON 参数和原始结果。参数接收中、执行中、失败或未确认状态直接在工具块中显示。原始协议回传信息不作为正文显示。
 
 ## 预设
 
@@ -171,11 +185,11 @@ v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助�
 
 当前实现数据、状态、文本上下文转换、普通聊天 UI 和流式自动回复。
 
-- `models/message.dart`：不可变的消息节点 `Message` 包含 UUID、父节点 ID、发送者、正文、UTC 创建时间、`complete/incomplete` 状态和有序的 `attachmentIds`。自动生成可附带 `contextUsage`，只保存服务端实际 `inputTokens` 和请求时可空的 `contextWindow`；不持久化输出、累计或单条正文 Token。`MessageHistory.contextUsage` 从当前路径末尾寻找最近快照，不跨分支，也不保存第二份统计状态。编辑和重试创建新节点，没有消息内部版本或可切换的正文。
+- `models/message.dart`：不可变的消息节点 `Message` 包含 UUID、父节点 ID、发送者、有序的 `parts`、UTC 创建时间及 `complete/incomplete` 状态。用户、助手和完整角色共用同一结构；文本、图片引用、推理和工具轮次使用独立内容块。`content/text` 和 `attachmentIds` 均为派生访问器，不再保存第二份正文或图片列表。自动生成可附带 `contextUsage`，只保存服务端实际 `inputTokens` 和请求时可空的 `contextWindow`；不持久化输出、累计或单条正文 Token。`MessageHistory.contextUsage` 从当前路径末尾寻找最近快照，不跨分支，也不保存第二份统计状态。编辑和重试创建新节点，没有消息内部版本或可切换的正文。
 - `models/message_history.dart`：`MessageHistory` 只保存节点表和可空的 `cursorNodeId`，空指针表示对话开始前。模型统一校验整棵树的节点 ID、父引用、循环和指针，并派生不可变的当前线性 `messages` 与扁平导航 `locations`；页面与上下文构建器不遍历树。追加接在当前指针后，回溯只移动指针，共同前缀不复制，不保存分支实体。
 - `MessageSender` 分为 `UserSender(userId)` 与 `CharacterSender(characterId)`。当前本地用户使用保留 ID `user:self`；角色/助手通过 ID 引用，不保存角色副本、界面样式或 API `ChatRole`。
 - sealed `Conversation` 共用 ID、名称、UTC 创建/修改时间及消息树，`messages` 是当前路径的只读派生列表；`DirectConversation` 绑定一个角色，`GroupConversation` 保存无重复的成员 ID 列表。集合不可修改；空群聊或只剩一个成员仍是群聊，移除成员保留历史消息。
-- 会话及其消息树、当前位置整体保存在 `conversations/<id>.json`，写入 schemaVersion 7，明确支持读取 6、7。v6 消息没有上下文快照时保持未知，读取不改写文件，下一次保存升级为 v7。更早的消息格式和未知版本不读取为有效会话，分别报告错误，不自动改写原文件。
+- 会话及其消息树、当前位置整体保存在 `conversations/<id>.json`，写入 schemaVersion 8，明确支持读取 6、7、8。v6/v7 的正文和附件列表明确转换成内容块，标签保留为普通文本；v6 没有上下文快照时保持未知。读取不改写文件，下一次保存升级为 v8。更早的消息格式和未知版本不读取为有效会话，分别报告错误，不自动改写原文件。
 - `conversationsProvider` 提供 `ConversationCatalog`：派生摘要、逐文件错误，以及单独的 `indexError`。摘要包含 ID、名称、模式、角色 ID、修改时间、消息数量，以及最多 160 个 Unicode 码点的末条正文和首条用户消息预览，按修改时间倒序排列。
 - 摘要索引独立保存在临时缓存目录 `SillyChatNext/cache/indexes/conversations.json`，`schemaVersion: 1`，包含摘要、逐文件错误、源文件元数据指纹、会话格式标识和 `dirty` 标记；不包含正文、消息节点或设备绝对路径。会话仍使用 UUID，位置仍为 `data/conversations/<id>.json`，原存储位置不变。
 - 首次建立 Repository 时读取摘要索引并核对文件清单、大小及修改/变更时间；索引有效时不读取正文，进入会话才读取其文件。缺失或中断的索引自动重建；损坏/未知版本缓存重建后同时报告异常，不覆盖会话正文。元数据检查用于发现通常的外部变更，不保证识别刻意保留全部元数据的修改；运行期间外部修改通过显式刷新/修复重建。
@@ -193,11 +207,11 @@ v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助�
 
 页面应订阅 `ref.watch(chatProvider(id))`，通过 `.notifier` 执行操作。空闲且无订阅的会话会自动释放，未订阅时每次操作重新 `ref.read`。排队操作和生成任务临时保活，离开页面仍完成请求与保存，终态后释放。关闭整个应用会取消活动请求；不承诺操作系统后台保活，也不会在进程重启后自动续跑请求。持久化检查点会显示为未完成回复，用户可重新生成。
 
-`sendAndReply(text, images: ...)` 是页面发送入口：检查图片并保存附件与用户消息后返回，生成失败写入 `chatReplyProvider(id)`，不误报为用户消息发送失败。保存和随后生成占用同一个队列项，从入口调用起保留生成位置，不允许中间插入回溯、发送或编辑。`editMessage` 同样在新输入落盘后返回、后台自动回复。`generateReply(regenerateMessageId: ...)` 仅接受当前路径末条角色/助手消息，使用其父节点之前的完整上下文，创建兄弟节点并推进指针；早期回复须先回溯。无正文且未取得输入用量的失败不创建节点；已取得输入用量时保留带快照的未完成节点。停止或失败不会伪造用量，保存失败正常报告；重试不会重复用户消息。群聊生成尚未开放。
+`sendAndReply(text, images: ...)` 是页面发送入口：检查图片并保存附件与用户消息后返回，生成失败写入 `chatReplyProvider(id)`，不误报为用户消息发送失败。保存和随后生成占用同一个队列项，从入口调用起保留生成位置，不允许中间插入回溯、发送或编辑。`editMessage` 同样在新输入落盘后返回、后台自动回复。`generateReply(regenerateMessageId: ...)` 仅接受当前路径末条角色/助手消息，使用其父节点之前的完整上下文，创建兄弟节点并推进指针；早期回复须先回溯。未收到任何内容块且未取得输入用量的失败不创建节点；已取得输入用量时保留带快照的未完成节点。停止或失败不会伪造用量，保存失败正常报告；重试不会重复用户消息。群聊生成尚未开放。
 
 桥接集中在 `ChatNotifier`：读取角色、设置、世界书、预设和连接，使用 `buildLorebookChatContext` 构造请求快照，订阅 API 更新同一个生成节点，终态保存消息树、指针和摘要后解除忙碌状态。临时请求状态只由此 Notifier 写入。生成期间禁止切换同一会话的历史位置，不同会话独立运行；停止调用 `stopReply()`，离开聊天页面不取消请求。
 
-流式增量先更新内存，在有新正文且距上次保存至少两秒时串行保存检查点，终态再次等待落盘。中断、取消、工具调用结束而没有可用文本等情况不标记为完整回复；失败保留已收到的内容，保存失败明确报错。检查点和中断节点使用 `incomplete`，不传入后续 API 的完整历史；用户编辑创建完整的新输入节点。当前只保存正文及拒绝文本，推理过程和工具协议数据未接入业务消息。
+流式正文、推理和调用参数先更新内存，有新内容且距上次保存至少两秒时串行保存检查点，终态再次等待落盘。只有成功结束的完整工具轮次可执行，部分参数即使已经能解析也不执行。中断、取消、截断、保存失败及达到调用上限均保留 `incomplete`，不传入后续 API 的完整历史。模型在工具执行后正常结束但没有最终正文时，可以完成整条回复，界面仍保留工具块。用户编辑创建完整的新输入节点。
 
 ```dart
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
@@ -214,13 +228,13 @@ await ref.read(chatProvider(conversation.id).notifier).moveTo(null);
 await ref.read(chatProvider(conversation.id).notifier).moveTo(sent.message.id);
 ```
 
-`notifiers/chat_context.dart` 的纯函数 `buildChatContext` 接收会话、角色映射和预设快照，返回 `api.ChatMessage` 列表。普通聊天默认使用绑定角色；群聊必须指定回复成员。目标角色历史映射为 assistant，其余发送者映射为 user；群聊历史附加名称和稳定 ID，并用单独的 system 消息明确要求只扮演目标角色。同名成员通过 ID 区分，缺失历史发送者使用占位，缺失目标或非成员目标报错。`regenerateMessageId` 自动使用原消息角色，且只截取目标消息之前的历史；只能重生成角色/助手消息。预设按顺序展开条目和当前路径中完整消息的正文、图片引用；预览显示图片 ID 占位，生成通过 `chat_images.dart` 读取实际图片后转换成 API 内容块。世界书经 `buildLorebookChatContext` 筛选后交给 `buildChatContextResult` 组装；尚未接入推理回传或工具历史。
+`notifiers/chat_context.dart` 的纯函数 `buildChatContext` 接收会话、角色映射和预设快照，返回 `api.ChatMessage` 列表。普通聊天默认使用绑定角色；群聊必须指定回复成员。目标角色历史映射为 assistant，其余发送者映射为 user；群聊历史附加名称和稳定 ID，并用单独的 system 消息明确要求只扮演目标角色。同名成员通过 ID 区分，缺失历史发送者使用占位，缺失目标或非成员目标报错。`regenerateMessageId` 自动使用原消息角色，且只截取目标消息之前的历史；只能重生成角色/助手消息。预设按顺序展开条目和当前路径中完整消息的正文、图片引用；预览显示图片 ID 占位，生成通过 `chat_images.dart` 读取实际图片后转换成 API 内容块。世界书经 `buildLorebookChatContext` 筛选后交给 `buildChatContextResult` 组装；历史深度仍按完整业务消息计算，再将工具轮次展开为 assistant/tool 序列，禁止在调用与结果之间插入条目。只有目标助手的结构化工具记录还原协议，其他成员的工具记录转成普通文本占位。推理回传数据保留在原始记录中，仅向所属适配器回传，通用兼容接口剔除推理内容；检视上下文采用相同规则。
 
 `widgets/message_presentation.dart` 通过 `MessagePresentation.resolve` 独立派生 `MessageSide` 与 `MessageBodyStyle`：用户和完整角色默认为气泡，助手默认为无气泡正文；缺失或错配的角色引用显示占位身份。`sameMessageSender` 同时比较身份类型与稳定 ID，匹配当前展示身份后决定左右位置，切换正文外观不改变方向。以上展示信息不写入消息 JSON。
 
 公共文件层对同一文件的读写和删除排队，先写 `.tmp` 并 flush，再保留 `.bak` 后提交；正式文件缺失时从 `.bak` 恢复。备份仅保留上一版，不属于实体或未来分享导出的内容；这不是多文件事务，也不保证断电时文件系统元数据持久性。当前以单应用实例写入为前提，Windows 文件恢复行为有回归测试，Android 设备验证待后续接入。
 
-导入/导出、旧数据迁移、背景设置、通用文档附件、世界书管理界面及复杂激活规则、推理回传、聊天工具调用循环及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
+导入/导出、旧数据迁移、背景设置、通用文档附件、世界书管理界面及复杂激活规则及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
 
 验证：`flutter analyze lib/silly-chat test/silly_chat`、`flutter test --no-pub test/silly_chat`。
 

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_example/silly-chat/models/tool_permissions.dart';
+import 'package:flutter_example/silly-chat/repositories/workspace_repository.dart';
 import 'attachment_test_support.dart';
 import 'package:flutter_example/silly-chat/models/attachment.dart';
 import 'package:flutter_example/silly-chat/repositories/attachment_repository.dart';
@@ -37,9 +40,11 @@ import 'api/api_test_support.dart';
 class _Repository extends ConversationRepository {
   _Repository(super.store, {required super.cacheStore});
   bool failSave = false;
+  Future<void> Function(Conversation)? beforeSave;
 
   @override
   Future<void> save(Conversation entity) async {
+    await beforeSave?.call(entity);
     if (failSave) throw const FileSystemException('save failed');
     return super.save(entity);
   }
@@ -67,6 +72,25 @@ void main() {
     }
     fail('reply did not finish');
   }
+
+  Map<String, dynamic> toolCall(
+    String id,
+    String name,
+    Map<String, dynamic> args, {
+    int index = 0,
+  }) => {
+    'index': index,
+    'id': id,
+    'type': 'function',
+    'function': {'name': name, 'arguments': jsonEncode(args)},
+  };
+  ResponseBody toolBody(
+    List<Map<String, dynamic>> calls, {
+    String? reasoning,
+  }) => sseBody(
+    sse(deepChunk(calls: calls, reasoning: reasoning, finish: 'tool_calls')) +
+        'data: [DONE]\n\n',
+  );
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('silly-chat-reply-');
@@ -1152,6 +1176,464 @@ void main() {
       expect(container.read(chatReplyProvider(id)).error, contains('请在设置中重置'));
       expect(adapter.requests, isEmpty);
       expect((await repository.get(id))!.messages.single.content, '保留问题');
+    },
+  );
+
+  test(
+    'multiple calls and silent rounds form one node and replay without re-execution',
+    () async {
+      adapter = FakeAdapter(
+        (_) => switch (adapter.requests.length) {
+          1 => toolBody([
+            toolCall('mkdir', 'create_directory', {'path': 'novel'}),
+            toolCall('write', 'write_file', {
+              'path': 'novel/chapter.md',
+              'text': '初稿',
+            }, index: 1),
+          ], reasoning: '先建立目录'),
+          2 => toolBody([
+            toolCall('read', 'read_file', {'path': 'novel/chapter.md'}),
+          ]),
+          _ => sseBody(
+            sse(deepChunk(text: '已完成', finish: 'stop')) + 'data: [DONE]\n\n',
+          ),
+        },
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('写一章');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final saved = (await repository.get(id))!;
+      expect(saved.messages, hasLength(2));
+      final message = saved.messages.last;
+      final rounds = message.parts.whereType<MessageToolRoundPart>().toList();
+      expect(rounds, hasLength(2));
+      expect(rounds[0].calls, hasLength(2));
+      expect(
+        rounds
+            .expand((r) => r.executions)
+            .every((e) => e.state == ToolExecutionState.succeeded),
+        isTrue,
+      );
+      expect(message.state, MessageState.complete);
+      expect(message.text, '已完成');
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      expect((await workspace.readText('novel/chapter.md')).text, '初稿');
+      final second = (adapter.requests[1].data as Map)['messages'] as List;
+      expect(second.sublist(second.length - 3).map((m) => m['role']), [
+        'assistant',
+        'tool',
+        'tool',
+      ]);
+      expect(second[second.length - 3]['reasoning_content'], '先建立目录');
+      final third = (adapter.requests[2].data as Map)['messages'] as List;
+      expect(third.where((m) => m['tool_calls'] != null), hasLength(2));
+      await chat.send('接着聊');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      expect(adapter.requests, hasLength(4));
+      final replay = (adapter.requests.last.data as Map)['messages'] as List;
+      expect(replay.where((m) => m['tool_calls'] != null), hasLength(2));
+      expect(replay.where((m) => m['role'] == 'tool'), hasLength(3));
+      await chat.moveTo(saved.messages.first.id);
+      expect((await repository.get(id))!.messages, hasLength(1));
+      expect((await workspace.readText('novel/chapter.md')).text, '初稿');
+      await chat.moveTo(message.id);
+      expect(
+        (await repository.get(
+          id,
+        ))!.messages.last.parts.whereType<MessageToolRoundPart>(),
+        hasLength(2),
+      );
+    },
+  );
+
+  test(
+    'permissions are checked after the call is saved and refreshed for the next request',
+    () async {
+      var revoked = false;
+      repository.beforeSave = (conversation) async {
+        if (revoked || conversation.messages.isEmpty) return;
+        final rounds =
+            conversation.messages.last.parts.whereType<MessageToolRoundPart>();
+        if (rounds.isNotEmpty &&
+            rounds.last.executions.single.state == ToolExecutionState.running) {
+          revoked = true;
+          await container
+              .read(charactersProvider.notifier)
+              .setToolPermissions(character.id, ToolPermissions.none());
+        }
+      };
+      adapter = FakeAdapter(
+        (_) =>
+            adapter.requests.length == 1
+                ? toolBody([
+                  toolCall('write', 'write_file', {
+                    'path': 'denied.md',
+                    'text': '禁止',
+                  }),
+                ])
+                : sseBody(
+                  sse(deepChunk(text: '权限不足', finish: 'stop')) +
+                      'data: [DONE]\n\n',
+                ),
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('写文件');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final round =
+          (await repository.get(
+            id,
+          ))!.messages.last.parts.whereType<MessageToolRoundPart>().single;
+      expect(round.executions.single.state, ToolExecutionState.failed);
+      expect(round.executions.single.output, contains('permission_denied'));
+      expect((adapter.requests.first.data as Map)['tools'], hasLength(6));
+      expect((adapter.requests.last.data as Map).containsKey('tools'), isFalse);
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await expectLater(workspace.readText('denied.md'), throwsA(anything));
+    },
+  );
+
+  test(
+    'stopping between calls keeps the committed result and never starts the next call',
+    () async {
+      final chat = container.read(chatProvider(id).notifier);
+      repository.beforeSave = (conversation) async {
+        final rounds =
+            conversation.messages.last.parts.whereType<MessageToolRoundPart>();
+        if (rounds.isNotEmpty && rounds.last.executions.first.finished)
+          chat.stopReply();
+      };
+      adapter = FakeAdapter(
+        (_) => toolBody([
+          toolCall('one', 'write_file', {'path': 'one.md', 'text': '保留'}),
+          toolCall('two', 'write_file', {
+            'path': 'two.md',
+            'text': '不执行',
+          }, index: 1),
+        ]),
+      );
+      await chat.send('写两个文件');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, contains('停止'));
+      final saved = (await repository.get(id))!;
+      expect(saved.messages.last.state, MessageState.incomplete);
+      final round =
+          saved.messages.last.parts.whereType<MessageToolRoundPart>().single;
+      expect(round.executions.map((e) => e.state), [
+        ToolExecutionState.succeeded,
+        ToolExecutionState.pending,
+      ]);
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      expect((await workspace.readText('one.md')).text, '保留');
+      await expectLater(workspace.readText('two.md'), throwsA(anything));
+      expect(adapter.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'a complete-looking streaming argument is never executed before the terminal result',
+    () async {
+      final source = StreamController<Uint8List>();
+      addTearDown(source.close);
+      adapter = FakeAdapter((_) => liveBody(source));
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('写文件');
+      final generation = chat.generateReply();
+      await until(() => adapter.requests.isNotEmpty);
+      source.add(
+        wire(
+          sse(
+            deepChunk(
+              calls: [
+                toolCall('partial', 'write_file', {
+                  'path': 'partial.md',
+                  'text': '不执行',
+                }),
+              ],
+            ),
+          ),
+        ),
+      );
+      await until(
+        () =>
+            container
+                .read(chatProvider(id))
+                .value!
+                .messages
+                .last
+                .parts
+                .whereType<MessageToolRoundPart>()
+                .isNotEmpty,
+      );
+      chat.stopReply();
+      await generation;
+      final round =
+          (await repository.get(
+            id,
+          ))!.messages.last.parts.whereType<MessageToolRoundPart>().single;
+      expect(round.calls.single.isComplete, isFalse);
+      expect(round.executions.single.state, ToolExecutionState.pending);
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await expectLater(workspace.readText('partial.md'), throwsA(anything));
+    },
+  );
+
+  test(
+    'save failure before execution prevents writes; failure after writes leaves an uncertain disk record',
+    () async {
+      final chat = container.read(chatProvider(id).notifier);
+      var afterExecution = false;
+      repository.beforeSave = (conversation) async {
+        final rounds =
+            conversation.messages.last.parts.whereType<MessageToolRoundPart>();
+        if (rounds.isEmpty) return;
+        final execution = rounds.last.executions.single;
+        if ((!afterExecution &&
+                execution.state == ToolExecutionState.running) ||
+            (afterExecution && execution.finished))
+          repository.failSave = true;
+      };
+      adapter = FakeAdapter(
+        (_) => toolBody([
+          toolCall('write-${adapter.requests.length}', 'write_file', {
+            'path': 'draft.md',
+            'text': '已写入',
+          }),
+        ]),
+      );
+      await chat.send('写草稿');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNotNull);
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await expectLater(workspace.readText('draft.md'), throwsA(anything));
+      repository.failSave = false;
+      afterExecution = true;
+      await chat.generateReply(
+        regenerateMessageId:
+            container.read(chatReplyProvider(id)).retryMessageId,
+      );
+      expect(container.read(chatReplyProvider(id)).error, isNotNull);
+      expect((await workspace.readText('draft.md')).text, '已写入');
+      final disk =
+          (await repository.get(
+            id,
+          ))!.messages.last.parts.whereType<MessageToolRoundPart>().single;
+      expect(disk.executions.single.state, ToolExecutionState.uncertain);
+      final memory =
+          container
+              .read(chatProvider(id))
+              .value!
+              .messages
+              .last
+              .parts
+              .whereType<MessageToolRoundPart>()
+              .single;
+      expect(memory.executions.single.state, ToolExecutionState.succeeded);
+      repository.beforeSave = null;
+      repository.failSave = false;
+      await chat.reload();
+      expect(adapter.requests, hasLength(2));
+      expect(
+        container
+            .read(chatProvider(id))
+            .value!
+            .messages
+            .last
+            .parts
+            .whereType<MessageToolRoundPart>()
+            .single
+            .executions
+            .single
+            .state,
+        ToolExecutionState.uncertain,
+      );
+    },
+  );
+
+  test('the eleventh calling round is retained but not executed', () async {
+    adapter = FakeAdapter(
+      (_) => toolBody([
+        toolCall('call-${adapter.requests.length}', 'list_files', {
+          'path': '.',
+        }),
+      ]),
+    );
+    final chat = container.read(chatProvider(id).notifier);
+    await chat.send('一直调用');
+    await chat.generateReply();
+    expect(container.read(chatReplyProvider(id)).error, contains('10 轮'));
+    final saved = (await repository.get(id))!;
+    expect(saved.messages.last.state, MessageState.incomplete);
+    final rounds =
+        saved.messages.last.parts.whereType<MessageToolRoundPart>().toList();
+    expect(rounds, hasLength(11));
+    expect(rounds.take(10).every((r) => r.complete), isTrue);
+    expect(rounds.last.executions.single.state, ToolExecutionState.pending);
+    expect(adapter.requests, hasLength(11));
+  });
+
+  test(
+    'roleplay never advertises tools or executes an unsolicited call',
+    () async {
+      await container
+          .read(charactersProvider.notifier)
+          .save(RoleplayCharacter(id: 'role', name: '角色'));
+      final otherId =
+          (await container
+              .read(conversationsProvider.notifier)
+              .createDirect('角色对话', characterId: 'role')).id;
+      final listener = container.listen(chatProvider(otherId), (_, __) {});
+      addTearDown(listener.close);
+      container.listen(chatReplyProvider(otherId), (_, __) {});
+      await container.read(chatProvider(otherId).future);
+      adapter = FakeAdapter(
+        (_) => toolBody([
+          toolCall('forged', 'write_file', {'path': 'role.md', 'text': '禁止'}),
+        ]),
+      );
+      final chat = container.read(chatProvider(otherId).notifier);
+      await chat.send('问题');
+      await chat.generateReply();
+      expect(
+        (adapter.requests.single.data as Map).containsKey('tools'),
+        isFalse,
+      );
+      expect(
+        container.read(chatReplyProvider(otherId)).error,
+        contains('不能调用工具'),
+      );
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await expectLater(workspace.readText('role.md'), throwsA(anything));
+    },
+  );
+
+  test(
+    'OpenAI Responses keeps reasoning replay and function outputs inside one reply',
+    () async {
+      await container
+          .read(providersProvider.notifier)
+          .setKey('builtin_openai', 'test-key');
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(providerId: 'builtin_openai', modelId: 'gpt-4.1'),
+          );
+      adapter = FakeAdapter(
+        (_) => sseBody(
+          sse({
+            'type': 'response.completed',
+            'response': openResponse(
+              output:
+                  adapter.requests.length == 1
+                      ? [
+                        {
+                          'type': 'reasoning',
+                          'id': 'rs',
+                          'summary': [],
+                          'encrypted_content': 'opaque-replay',
+                        },
+                        {
+                          'type': 'function_call',
+                          'id': 'fc',
+                          'call_id': 'open-call',
+                          'name': 'list_files',
+                          'arguments': '{"path":"."}',
+                          'status': 'completed',
+                        },
+                      ]
+                      : null,
+            ),
+          }),
+        ),
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('列出文件');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final input = (adapter.requests.last.data as Map)['input'] as List;
+      expect(
+        input
+            .where((p) => p['type'] == 'reasoning')
+            .single['encrypted_content'],
+        'opaque-replay',
+      );
+      expect(
+        input
+            .where((p) => p['type'] == 'function_call_output')
+            .single['call_id'],
+        'open-call',
+      );
+      expect((await repository.get(id))!.messages, hasLength(2));
+    },
+  );
+
+  test(
+    'compatible Chat Completions runs tools while retaining reasoning only for display',
+    () async {
+      final providerId = await container
+          .read(providersProvider.notifier)
+          .saveCustom(
+            name: '兼容接口',
+            baseUrl: 'https://example.com/v1',
+            apiKey: 'test-key',
+          );
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(
+            ModelPurpose.chat,
+            ModelRef(providerId: providerId, modelId: 'model'),
+          );
+      adapter = FakeAdapter(
+        (_) =>
+            adapter.requests.length == 1
+                ? toolBody([
+                  toolCall('compatible', 'list_files', {'path': '.'}),
+                ], reasoning: '兼容接口推理')
+                : sseBody(
+                  sse(deepChunk(text: '完成', finish: 'stop')) +
+                      'data: [DONE]\n\n',
+                ),
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('列出文件');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final messages = (adapter.requests.last.data as Map)['messages'] as List;
+      expect(
+        messages
+            .where((m) => m['tool_calls'] != null)
+            .single
+            .containsKey('reasoning_content'),
+        isFalse,
+      );
+      expect(
+        messages.where((m) => m['role'] == 'tool').single['tool_call_id'],
+        'compatible',
+      );
+      final round =
+          (await repository.get(
+            id,
+          ))!.messages.last.parts.whereType<MessageToolRoundPart>().single;
+      expect(
+        round.response.parts.whereType<ReasoningPart>().single.text,
+        '兼容接口推理',
+      );
+      expect(round.executions.single.state, ToolExecutionState.succeeded);
     },
   );
 

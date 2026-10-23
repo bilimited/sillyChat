@@ -85,7 +85,11 @@ void main() {
         expect(() => restored.messages.clear(), throwsUnsupportedError);
         expect(() => restored.characterIds.clear(), throwsUnsupportedError);
         expect(restored.toJson().containsKey('style'), isFalse);
-        expect(message.toJson()['content'], '新文');
+        expect(message.toJson()['parts'], [
+          {'type': 'text', 'text': '新文'},
+          {'type': 'image', 'attachmentId': 'image'},
+        ]);
+        expect(message.toJson().containsKey('content'), isFalse);
         expect(message.toJson().containsKey('role'), isFalse);
       }
       final group = _group(messages: messages);

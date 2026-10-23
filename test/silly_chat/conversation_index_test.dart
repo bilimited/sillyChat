@@ -83,7 +83,7 @@ void main() {
         'conversations',
         'a',
         _conversation('a').toJson(),
-        schemaVersion: 6,
+        schemaVersion: 8,
       );
       final first = repository();
       final original = await first.listSummaries();
@@ -176,13 +176,13 @@ void main() {
         'conversations',
         'b',
         _conversation('b', name: '外部修改的长标题').toJson(),
-        schemaVersion: 6,
+        schemaVersion: 8,
       );
       await store.write(
         'conversations',
         'c',
         _conversation('c').toJson(),
-        schemaVersion: 6,
+        schemaVersion: 8,
       );
       final restarted = repository();
       final result = await restarted.listSummaries();

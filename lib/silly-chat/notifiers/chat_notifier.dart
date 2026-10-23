@@ -1,17 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../api/api.dart' as api;
 import '../models/conversation.dart';
+import '../models/character.dart';
 import '../models/message.dart';
 import '../models/message_history_graph.dart';
 import '../models/attachment.dart';
 import '../repositories/attachment_repository.dart';
+import '../tools/workspace_tools.dart';
+import '../tools/workspace_tool_definitions.dart';
 import 'chat_images.dart';
 import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
+import '../repositories/provider_repository.dart';
 import 'conversation_notifier.dart';
 import 'character_notifier.dart';
 import 'chat_connection.dart';
@@ -42,8 +47,19 @@ final chatContextInspectionProvider = FutureProvider.autoDispose
       final messages = await ref
           .read(chatImagesProvider)
           .hydrate(result.messages);
+      // 检视无需密钥或建立连接；未选模型时仍可检视原始结构化上下文。
+      final selection = (await ref.read(settingsProvider.future)).defaultModel;
+      final profile =
+          selection == null
+              ? null
+              : await (await ref.read(
+                providerRepositoryProvider.future,
+              )).get(selection.providerId);
       return ChatContextResult(
-        messages: messages,
+        messages:
+            profile == null
+                ? messages
+                : prepareProtocolReplay(messages, profile.adapterType),
         diagnostics: result.diagnostics,
         lorebookSources: result.lorebookSources,
         lorebookEntries: result.lorebookEntries,
@@ -78,6 +94,58 @@ Future<ChatContextResult> _buildReplyContext(
     evaluate: ref.read(lorebookEvaluatorProvider),
   );
 }
+
+List<MessagePart> _responseParts(api.ChatMessage response) {
+  final calls = response.parts.whereType<api.ToolCallPart>().toList();
+  if (calls.isNotEmpty) {
+    return [
+      MessageToolRoundPart(
+        response: response,
+        executions: [for (final call in calls) ToolExecution(callId: call.id)],
+      ),
+    ];
+  }
+  return [
+    for (final part in response.parts)
+      switch (part) {
+        api.TextPart(:final text) ||
+        api.RefusalPart(:final text) => MessageTextPart(text),
+        api.ReasoningPart() => MessageReasoningPart(part),
+        _ => throw const FormatException('不支持的生成内容块'),
+      },
+  ];
+}
+
+/// 协议回传数据只传回所属适配器；切换模型不修改已保存的原始记录。
+List<api.ChatMessage> prepareProtocolReplay(
+  List<api.ChatMessage> messages,
+  api.ApiAdapterType adapter,
+) => [
+  for (final message in messages)
+    api.ChatMessage(
+      role: message.role,
+      parts: [
+        for (final part in message.parts)
+          if (part is api.ToolCallPart)
+            api.ToolCallPart(
+              id: part.id,
+              name: WorkspaceToolDefinitions.nameForId(part.name),
+              arguments: part.arguments,
+              isComplete: part.isComplete,
+            )
+          else if (part is! api.ReasoningPart ||
+              (adapter != api.ApiAdapterType.openaiChatCompletions &&
+                  part.replay?.provider == adapter))
+            part,
+        if (message.parts.every((p) => p is api.ReasoningPart) &&
+            (adapter == api.ApiAdapterType.openaiChatCompletions ||
+                message.parts.whereType<api.ReasoningPart>().every(
+                  (p) => p.replay?.provider != adapter,
+                )))
+          const api.TextPart(''),
+      ],
+    ),
+];
 
 /// 每个 ID 唯一的完整会话状态。普通修改落盘后发布；生成增量先更新内存，
 /// 每两秒保存一次检查点并在终态落盘，失败明确报告。
@@ -383,11 +451,6 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         approvedImageModelKey,
       );
       final hydrated = await ref.read(chatImagesProvider).hydrate(messages);
-      final request = api.ChatRequest(
-        model: resolved.model.id,
-        modelOverride: resolved.model,
-        messages: hydrated,
-      );
       if (_cancelReply)
         throw const api.ApiException(api.ApiErrorType.cancelled, '回复已停止。');
       final messageId = const Uuid().v4();
@@ -407,12 +470,13 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         }
       }
 
-      Conversation withText(String text, MessageState messageState) {
+      final parts = <MessagePart>[];
+      Conversation withParts(MessageState messageState) {
         final message = Message(
           id: messageId,
           parentId: base.cursorNodeId,
           sender: CharacterSender(original.characterId),
-          content: text,
+          parts: parts,
           createdAt: now,
           state: messageState,
           contextUsage: contextUsage,
@@ -423,76 +487,228 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         );
       }
 
-      var text = '';
-      final checkpoint = Stopwatch()..start();
-      _handle = client.generate(request);
-      // 立即订阅，避免广播流丢失首个增量。等待终态后才释放订阅和保活。
-      await for (final event in _handle!.events) {
-        if (event is api.UsageReceived) {
-          recordUsage(event.usage);
-          if (ref.mounted && contextUsage != null) {
-            state = AsyncData(withText(text, MessageState.incomplete));
+      void checkStopped() {
+        if (_cancelReply)
+          throw const api.ApiException(
+            api.ApiErrorType.cancelled,
+            '回复已停止。已完成的文件修改会保留。',
+          );
+      }
+
+      void preview() {
+        if (parts.isEmpty && contextUsage == null) return;
+        retryId = messageId;
+        if (ref.mounted) state = AsyncData(withParts(MessageState.incomplete));
+      }
+
+      Future<void> save([
+        MessageState messageState = MessageState.incomplete,
+      ]) async {
+        preview();
+        await _publish(repository, withParts(messageState));
+      }
+
+      final tools = ref.read(workspaceToolsProvider);
+      final requestMessages = List<api.ChatMessage>.of(hydrated);
+      final seenCalls = {
+        for (final message in requestMessages)
+          for (final call in message.parts.whereType<api.ToolCallPart>())
+            call.id,
+      };
+      var toolRounds = 0;
+      try {
+        while (true) {
+          checkStopped();
+          final definitions =
+              resolved.model.supportsTools == false
+                  ? <api.ToolDefinition>[]
+                  : await tools.definitions(original.characterId);
+          checkStopped();
+          final request = api.ChatRequest(
+            model: resolved.model.id,
+            modelOverride: resolved.model,
+            messages: prepareProtocolReplay(
+              requestMessages,
+              client.config.adapterType,
+            ),
+            tools: definitions,
+          );
+          final start = parts.length;
+          final pendingCalls = <int, api.ToolCallPart>{};
+          var text = '';
+          var reasoning = '';
+          void updateDraft() {
+            parts.removeRange(start, parts.length);
+            final response = api.ChatMessage(
+              role: api.ChatRole.assistant,
+              parts: [
+                if (reasoning.isNotEmpty) api.ReasoningPart(reasoning),
+                if (text.isNotEmpty) api.TextPart(text),
+                for (final index in pendingCalls.keys.toList()..sort())
+                  pendingCalls[index]!,
+              ],
+            );
+            parts.addAll(_responseParts(response));
+            preview();
+          }
+
+          final checkpoint = Stopwatch()..start();
+          _handle = client.generate(request);
+          // 立即订阅，避免广播流丢失首个增量。
+          await for (final event in _handle!.events) {
+            var changed = false;
+            if (event is api.UsageReceived) {
+              recordUsage(event.usage);
+              changed = true;
+            } else if (event is api.TextDelta || event is api.RefusalDelta) {
+              text +=
+                  event is api.TextDelta
+                      ? event.text
+                      : (event as api.RefusalDelta).text;
+              changed = true;
+            } else if (event is api.ReasoningDelta) {
+              reasoning += event.text;
+              changed = true;
+            } else if (event is api.ToolCallDelta) {
+              final old = pendingCalls[event.index];
+              pendingCalls[event.index] = api.ToolCallPart(
+                // 流式草稿也需要稳定且不重复的临时 ID；终态以协议返回替换。
+                id: event.id ?? old?.id ?? 'pending-${event.index}',
+                name: '${old?.name ?? ''}${event.name ?? ''}',
+                arguments: '${old?.arguments ?? ''}${event.arguments}',
+                isComplete: false,
+              );
+              changed = true;
+            }
+            if (changed) {
+              updateDraft();
+              if (checkpoint.elapsed >= const Duration(seconds: 2)) {
+                await save();
+                checkpoint.reset();
+              }
+            }
+            if (event is api.ChatFinished) break;
+          }
+          final result = await _handle!.result;
+          if (!ref.mounted) return;
+          recordUsage(result.usage);
+          parts.removeRange(start, parts.length);
+          parts.addAll(_responseParts(result.message));
+          preview();
+          final calls =
+              result.message.parts.whereType<api.ToolCallPart>().toList();
+          if (result.state != api.RequestState.completed ||
+              result.finishReason == api.FinishReason.length ||
+              (calls.isNotEmpty &&
+                  (result.finishReason != api.FinishReason.toolCalls ||
+                      calls.any((c) => !c.isComplete)))) {
+            if (parts.isNotEmpty || contextUsage != null) await save();
+            throw result.error ??
+                const api.ApiException(
+                  api.ApiErrorType.protocol,
+                  '回复未完整结束，请重试。',
+                );
+          }
+          checkStopped();
+          if (calls.isEmpty) {
+            final hasText = result.message.parts.any(
+              (p) => switch (p) {
+                api.TextPart(:final text) ||
+                api.RefusalPart(:final text) => text.trim().isNotEmpty,
+                _ => false,
+              },
+            );
+            if (!hasText && toolRounds == 0) {
+              if (parts.isNotEmpty || contextUsage != null) await save();
+              throw const api.ApiException(
+                api.ApiErrorType.protocol,
+                '未收到可用正文，请重试。',
+              );
+            }
+            await save(MessageState.complete);
+            break;
+          }
+          await save(); // 完整调用列表先落盘，尚未执行任何工具。
+          final character =
+              (await ref.read(
+                charactersProvider.future,
+              )).items.where((c) => c.id == original.characterId).firstOrNull;
+          if (character is! AssistantCharacter)
+            throw StateError('此发送者不能调用工具，回复已停止。');
+          if (toolRounds >= 10)
+            throw StateError('已达到 10 轮工具调用上限，回复未完成。已完成的文件修改会保留。');
+          if (calls.any(
+            (c) => c.id.isEmpty || c.name.isEmpty || !seenCalls.add(c.id),
+          )) {
+            throw const api.ApiException(
+              api.ApiErrorType.protocol,
+              '工具调用 ID 无效或重复，已停止执行。',
+            );
+          }
+          toolRounds++;
+          final roundIndex = parts.length - 1;
+          var round = parts[roundIndex] as MessageToolRoundPart;
+          requestMessages.add(result.message);
+          for (var index = 0; index < calls.length; index++) {
+            checkStopped();
+            final call = calls[index];
+            round = round.withExecution(
+              index,
+              ToolExecution(callId: call.id, state: ToolExecutionState.running),
+            );
+            parts[roundIndex] = round;
+            await save(); // 若保存失败，禁止开始文件操作。
+            checkStopped();
+            final output = await tools.executeCall(
+              original.characterId,
+              call,
+              isCancelled: () => _cancelReply,
+            );
+            round = round.withExecution(
+              index,
+              ToolExecution(
+                callId: call.id,
+                state:
+                    output['ok'] == true
+                        ? ToolExecutionState.succeeded
+                        : ToolExecutionState.failed,
+                output: jsonEncode(output),
+              ),
+            );
+            parts[roundIndex] = round;
+            await save(); // 已提交的文件操作无论停止与否都保存其结果。
+            requestMessages.add(
+              api.ChatMessage(
+                role: api.ChatRole.tool,
+                parts: [api.ToolResultPart(call.id, jsonEncode(output))],
+              ),
+            );
           }
         }
-        if (event is api.TextDelta || event is api.RefusalDelta) {
-          text +=
-              event is api.TextDelta
-                  ? event.text
-                  : (event as api.RefusalDelta).text;
-          if (!ref.mounted) continue;
-          retryId = messageId;
-          state = AsyncData(withText(text, MessageState.incomplete));
-          if (checkpoint.elapsed >= const Duration(seconds: 2)) {
-            try {
-              await _publish(
-                repository,
-                withText(text, MessageState.incomplete),
+      } catch (_) {
+        _handle?.cancel();
+        // 停止或失败保留整个回复及执行结果；失败保存不能伪装成功。
+        if (parts.isNotEmpty || contextUsage != null) {
+          for (var i = 0; i < parts.length; i++) {
+            final part = parts[i];
+            if (part is MessageToolRoundPart) {
+              parts[i] = MessageToolRoundPart(
+                response: part.response,
+                executions: [
+                  for (final e in part.executions)
+                    e.state == ToolExecutionState.running
+                        ? ToolExecution(
+                          callId: e.callId,
+                          state: ToolExecutionState.uncertain,
+                        )
+                        : e,
+                ],
               );
-              checkpoint.reset();
-            } catch (_) {
-              _handle!.cancel();
-              // 先退出事件循环，再等待 API 清理；保留已收到的内存草稿。
-              rethrow;
             }
           }
+          await save();
         }
-        if (event is api.ChatFinished) break;
-      }
-      final result = await _handle!.result;
-      if (!ref.mounted) return;
-      recordUsage(result.usage);
-      text =
-          result.message.parts
-              .map(
-                (part) => switch (part) {
-                  api.TextPart(:final text) ||
-                  api.RefusalPart(:final text) => text,
-                  _ => '',
-                },
-              )
-              .join();
-      final complete =
-          result.state == api.RequestState.completed &&
-          text.trim().isNotEmpty &&
-          result.finishReason != api.FinishReason.length &&
-          result.finishReason != api.FinishReason.toolCalls;
-      if (text.isNotEmpty || contextUsage != null) {
-        retryId = messageId;
-        state = AsyncData(withText(text, MessageState.incomplete));
-        await _publish(
-          repository,
-          withText(
-            text,
-            complete ? MessageState.complete : MessageState.incomplete,
-          ),
-        );
-      }
-      if (!complete) {
-        throw result.error ??
-            const api.ApiException(
-              api.ApiErrorType.protocol,
-              '回复未完整结束或未收到可用正文，请重试。',
-            );
+        rethrow;
       }
     });
     // _serial 已入队；从这一刻拒绝外部修改，直到终态保存完成。

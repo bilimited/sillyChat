@@ -18,6 +18,8 @@ final workspaceToolsProvider = Provider<WorkspaceTools>(WorkspaceTools.new);
 
 class _ToolDenied implements Exception {}
 
+class _ToolCancelled implements Exception {}
+
 /// characterId 必须来自应用选定的发送者，绝不能取自模型生成的工具参数。
 /// 每次调用和队列落盘前从唯一角色状态重新检查权限，不缓存授权快照。
 class WorkspaceTools {
@@ -45,7 +47,9 @@ class WorkspaceTools {
       final permissions = _permissions(characterId);
       return List.unmodifiable(
         WorkspaceToolDefinitions.all.where(
-          (tool) => permissions.permitsTool(tool.name),
+          (tool) => permissions.permitsTool(
+            WorkspaceToolDefinitions.idForName(tool.name),
+          ),
         ),
       );
     } on _ToolDenied {
@@ -60,15 +64,21 @@ class WorkspaceTools {
 
   Future<Map<String, dynamic>> executeCall(
     String characterId,
-    ToolCallPart call,
-  ) async {
+    ToolCallPart call, {
+    bool Function()? isCancelled,
+  }) async {
     if (!call.isComplete || call.arguments.length > 4 * 1024 * 1024) {
       return _error('invalid_arguments', '工具参数未完成或过大');
     }
     try {
       final arguments = jsonDecode(call.arguments);
       if (arguments is! Map<String, dynamic>) throw const FormatException();
-      return await execute(characterId, call.name, arguments);
+      return await execute(
+        characterId,
+        call.name,
+        arguments,
+        isCancelled: isCancelled,
+      );
     } on FormatException {
       return _error('invalid_arguments', '工具参数必须是 JSON 对象');
     }
@@ -77,11 +87,13 @@ class WorkspaceTools {
   Future<Map<String, dynamic>> execute(
     String characterId,
     String name,
-    Map<String, dynamic> arguments,
-  ) async {
+    Map<String, dynamic> arguments, {
+    bool Function()? isCancelled,
+  }) async {
     try {
       // 冻结输入，异步等待期间调用方也不能替换路径或内容。
       final args = freezeJson(arguments) as Map<String, dynamic>;
+      name = WorkspaceToolDefinitions.idForName(name);
       await _ref.read(charactersProvider.future);
       if (!WorkspaceToolDefinitions.labels.containsKey(name)) {
         return _error('unknown_tool', '未知文件工具');
@@ -118,6 +130,7 @@ class WorkspaceTools {
               ? [path('source'), path('destination')]
               : [path('path')];
       void authorize() {
+        if (isCancelled?.call() == true) throw _ToolCancelled();
         final permissions = _permissions(characterId);
         if (!permissions.permitsTool(name)) throw _ToolDenied();
         for (final path in paths) {
@@ -230,6 +243,8 @@ class WorkspaceTools {
         default:
           return _error('unknown_tool', '未知文件工具');
       }
+    } on _ToolCancelled {
+      return _error('cancelled', '工具调用已停止');
     } on _ToolDenied {
       return _error('permission_denied', '此助手无权使用该工具或访问此路径');
     } on WorkspaceConflict {
