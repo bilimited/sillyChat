@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_example/silly-chat/app.dart';
+import 'package:flutter_example/silly-chat/pages/workspace/workspace_page.dart';
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
@@ -102,12 +103,44 @@ void main() {
     );
   }
 
+  Future<void> reveal(WidgetTester tester, Finder field) async {
+    if (field.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        field,
+        220,
+        scrollable:
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey('character-editor-form')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+      );
+    }
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> enter(WidgetTester tester, String key, String text) async {
     final field = find.byKey(ValueKey(key));
-    await tester.ensureVisible(field);
+    await reveal(tester, field);
     await tester.enterText(field, text);
     await tester.pump();
   }
+
+  testWidgets('drawer opens the shared workspace and returns to chat', (
+    tester,
+  ) async {
+    await launch(tester);
+    await tester.tap(find.byTooltip('打开导航菜单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-workspace')));
+    await pumpIoUntil(tester, () => find.text('在这里开始创作').evaluate().isNotEmpty);
+    expect(find.byType(WorkspacePage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(WorkspacePage), findsNothing);
+  });
 
   testWidgets('unified entry creates a role and opens an empty chat', (
     tester,
@@ -134,6 +167,8 @@ void main() {
         container.read(charactersProvider).requireValue.items.single
             as RoleplayCharacter;
     expect(character.brief, '住在雾林小镇的旅人');
+    expect(character.toolPermissions.toolIds, isEmpty);
+    expect(character.toolPermissions.allTools, isFalse);
     expect(find.widgetWithText(AppBar, '角色与助手'), findsOneWidget);
     expect(find.text('林间'), findsOneWidget);
     await tester.tap(find.byTooltip('与 林间 聊天'));
@@ -165,11 +200,103 @@ void main() {
         container.read(charactersProvider).requireValue.items.single;
     expect(assistant, isA<AssistantCharacter>());
     expect(assistant.prompt, '帮助整理写作思路');
+    expect(assistant.toolPermissions.allTools, isTrue);
+    expect(assistant.toolPermissions.allowedDirectories, ['.']);
     final loaded = await tester.runAsync(() => repository.get(assistant.id));
     expect(loaded!.name, '写作助手');
     expect(find.text('写作助手'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'assistant grants validate paths, save and survive unrelated edits',
+    (tester) async {
+      await launch(tester, [AssistantCharacter(id: 'assistant', name: '写作助手')]);
+      await openCharacters(tester);
+      await tester.tap(find.widgetWithText(Tab, '助手'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('character-assistant')));
+      await tester.pumpAndSettle();
+      final allTools = find.byKey(const ValueKey('assistant-all-tools'));
+      await reveal(tester, allTools);
+      await tester.tap(allTools);
+      await tester.pumpAndSettle();
+      final readTool = find.byKey(const ValueKey('tool-workspace_read'));
+      await reveal(tester, readTool);
+      await tester.tap(readTool);
+      await tester.pump();
+      await enter(tester, 'assistant-allowed-directories', '../outside');
+      await tester.tap(find.byKey(const ValueKey('save-character')));
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .single
+            .toolPermissions
+            .allTools,
+        isTrue,
+      );
+      expect(find.byKey(const ValueKey('save-character')), findsOneWidget);
+      await enter(tester, 'assistant-allowed-directories', '小说\n设定');
+      await enter(tester, 'assistant-denied-directories', '小说/私密');
+      await saveAndWait(
+        tester,
+        (items) => !items.single.toolPermissions.allTools,
+      );
+      final saved = (await tester.runAsync(() => repository.get('assistant')))!;
+      expect(saved.toolPermissions.toolIds, ['workspace_read']);
+      expect(saved.toolPermissions.allowedDirectories, ['小说', '设定']);
+      expect(saved.toolPermissions.deniedDirectories, ['小说/私密']);
+      await tester.tap(find.byKey(const ValueKey('character-assistant')));
+      await tester.pumpAndSettle();
+      await enter(tester, 'character-name', '更名后');
+      await saveAndWait(tester, (items) => items.single.name == '更名后');
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .single
+            .toolPermissions
+            .toJson(),
+        saved.toolPermissions.toJson(),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'discarding an authorization-only change preserves persisted grants',
+    (tester) async {
+      await launch(tester, [AssistantCharacter(id: 'assistant', name: '助手')]);
+      await openCharacters(tester);
+      await tester.tap(find.widgetWithText(Tab, '助手'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('character-assistant')));
+      await tester.pumpAndSettle();
+      final allTools = find.byKey(const ValueKey('assistant-all-tools'));
+      await reveal(tester, allTools);
+      await tester.tap(allTools);
+      await tester.pump();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('放弃未保存的修改？'), findsOneWidget);
+      await tester.tap(find.text('放弃修改'));
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(charactersProvider)
+            .requireValue
+            .items
+            .single
+            .toolPermissions
+            .allTools,
+        isTrue,
+      );
+    },
+  );
 
   testWidgets('editing a role preserves its avatar and saves relationships', (
     tester,
@@ -187,8 +314,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('character-role')));
     await tester.pumpAndSettle();
     await enter(tester, 'character-name', '月白的新名字');
+    expect(find.byKey(const ValueKey('assistant-all-tools')), findsNothing);
     await enter(tester, 'character-brief', '喜欢阅读');
-    await tester.ensureVisible(find.byKey(const ValueKey('add-relation')));
+    await reveal(tester, find.byKey(const ValueKey('add-relation')));
     await tester.tap(find.byKey(const ValueKey('add-relation')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('relation-target')));

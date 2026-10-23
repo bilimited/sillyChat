@@ -153,7 +153,7 @@ void main() {
         await repository.save(character.copyWith(prompt: '新提示词'));
         final saved =
             jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-        expect(saved['schemaVersion'], 3);
+        expect(saved['schemaVersion'], 4);
         expect(saved['kind'], 'assistant');
         expect(await File('${file.path}.bak').readAsString(), before);
         expect(

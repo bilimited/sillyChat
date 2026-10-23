@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/character.dart';
+import '../../models/tool_permissions.dart';
+import '../../widgets/assistant_tool_permissions_fields.dart';
 import '../../models/attachment.dart';
 import '../../repositories/attachment_repository.dart';
 import '../../widgets/image_attachment_picker.dart';
@@ -29,6 +31,10 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   late final TextEditingController _name;
   late final TextEditingController _prompt;
   late final TextEditingController _brief;
+  late final TextEditingController _allowedDirectories;
+  late final TextEditingController _deniedDirectories;
+  late bool _allTools;
+  late final Set<String> _toolIds;
   late final List<CharacterRelation> _relations;
   late List<String> _lorebookIds;
   bool _saving = false;
@@ -45,6 +51,16 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   void initState() {
     super.initState();
     final original = widget.character;
+    final permissions =
+        original?.toolPermissions ?? const ToolPermissions.all();
+    _allTools = permissions.allTools;
+    _toolIds = permissions.toolIds.toSet();
+    _allowedDirectories = TextEditingController(
+      text: permissions.allowedDirectories.join('\n'),
+    );
+    _deniedDirectories = TextEditingController(
+      text: permissions.deniedDirectories.join('\n'),
+    );
     _name = TextEditingController(text: original?.name ?? '');
     _prompt = TextEditingController(text: original?.prompt ?? '');
     _brief = TextEditingController(
@@ -53,7 +69,13 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     _relations =
         original is RoleplayCharacter ? List.of(original.relations) : [];
     _lorebookIds = List.of(original?.lorebookIds ?? []);
-    for (final controller in [_name, _prompt, _brief]) {
+    for (final controller in [
+      _name,
+      _prompt,
+      _brief,
+      _allowedDirectories,
+      _deniedDirectories,
+    ]) {
       controller.addListener(_changed);
     }
   }
@@ -62,11 +84,21 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
 
   bool get _dirty {
     final original = widget.character;
+    final permissions =
+        original?.toolPermissions ?? const ToolPermissions.all();
     final originalRelations =
         original is RoleplayCharacter
             ? original.relations
             : <CharacterRelation>[];
-    return _avatarDraft != null ||
+    return (!_isRoleplay &&
+            (_allTools != permissions.allTools ||
+                _toolIds.length != permissions.toolIds.length ||
+                !_toolIds.containsAll(permissions.toolIds) ||
+                _allowedDirectories.text !=
+                    permissions.allowedDirectories.join('\n') ||
+                _deniedDirectories.text !=
+                    permissions.deniedDirectories.join('\n'))) ||
+        _avatarDraft != null ||
         (_removeAvatar && original?.avatarId != null) ||
         _name.text != (original?.name ?? '') ||
         _prompt.text != (original?.prompt ?? '') ||
@@ -85,7 +117,13 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
 
   @override
   void dispose() {
-    for (final controller in [_name, _prompt, _brief]) {
+    for (final controller in [
+      _name,
+      _prompt,
+      _brief,
+      _allowedDirectories,
+      _deniedDirectories,
+    ]) {
       controller.removeListener(_changed);
       controller.dispose();
     }
@@ -140,6 +178,21 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       final avatarId =
           _removeAvatar ? null : draft?.attachment.id ?? original?.avatarId;
       final name = _name.text.trim();
+      final permissions =
+          _isRoleplay
+              ? const ToolPermissions.none()
+              : ToolPermissions(
+                allTools: _allTools,
+                toolIds: _toolIds,
+                allowedDirectories:
+                    AssistantToolPermissionsFields.parseDirectories(
+                      _allowedDirectories.text,
+                    ),
+                deniedDirectories:
+                    AssistantToolPermissionsFields.parseDirectories(
+                      _deniedDirectories.text,
+                    ),
+              );
       late final Character saved;
       if (original != null) {
         saved =
@@ -153,12 +206,13 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                   relations: _relations,
                   lorebookIds: _lorebookIds,
                 )
-                : original.copyWith(
+                : (original as AssistantCharacter).copyWith(
                   name: name,
                   prompt: _prompt.text,
                   avatarId: avatarId,
                   clearAvatar: _removeAvatar,
                   lorebookIds: _lorebookIds,
+                  toolPermissions: permissions,
                 );
         await notifier.save(saved);
       } else if (_isRoleplay) {
@@ -176,6 +230,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           prompt: _prompt.text,
           avatarId: avatarId,
           lorebookIds: _lorebookIds,
+          toolPermissions: permissions,
         );
       }
       if (mounted) _finish(saved);
@@ -425,6 +480,31 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                               ? null
                               : (ids) => setState(() => _lorebookIds = ids),
                     ),
+                    const SizedBox(height: 24),
+                    if (!_isRoleplay)
+                      AssistantToolPermissionsFields(
+                        allTools: _allTools,
+                        toolIds: _toolIds,
+                        allowedDirectories: _allowedDirectories,
+                        deniedDirectories: _deniedDirectories,
+                        enabled: !_saving && !_pickingAvatar,
+                        onAllToolsChanged:
+                            (value) => setState(() => _allTools = value),
+                        onToolChanged:
+                            (id, allowed) => setState(() {
+                              if (allowed) {
+                                _toolIds.add(id);
+                              } else {
+                                _toolIds.remove(id);
+                              }
+                            }),
+                      )
+                    else
+                      const ListTile(
+                        leading: Icon(Icons.lock_outline),
+                        title: Text('工具已禁用'),
+                        subtitle: Text('角色的可用工具列表固定为空，不能修改。'),
+                      ),
                     if (_isRoleplay) ...[
                       const SizedBox(height: 24),
                       Row(

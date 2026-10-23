@@ -26,6 +26,8 @@ flutter run -t lib/silly-chat/main.dart
 
 ## 系统骨架
 
+创作空间的文件管理见下文。它独立于角色与会话，助手工具和权限配置尚未接入。
+
 - `models/`：各模块实体、单例设置及共同的命名实体基类。
 - `repositories/`：各模块数据访问、Repository provider 及共同的列表 Repository。
 - `notifiers/`：各模块共享状态、派生 provider 及共同的列表 AsyncNotifier。
@@ -54,7 +56,42 @@ await ref.read(charactersProvider.notifier).save(character.copyWith(name: '改�
 final collection = await ref.read(charactersProvider.future);
 ```
 
-数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色和预设写入 `schemaVersion: 3`，服务商和世界书写入版本 2，会话写入版本 7，设置写入版本 5；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
+数据默认位于应用文档目录的 `SillyChatNext/data/`；角色、世界书、预设、会话、自定义服务商配置分别存放在 `characters/`、`lorebooks/`、`presets/`、`conversations/`、`providers/` 下的 `<id>.json`，设置存放在 `settings/app.json`。角色写入 `schemaVersion: 4`，预设写入版本 3，服务商和世界书写入版本 2，会话写入版本 7，设置写入版本 5；Repository 声明可读版本及写入版本，读取时拒绝未知版本及 ID 不匹配的实体。测试可 override `dataDirectoryProvider` 到临时目录。
+
+## 创作空间
+
+从应用导航的“创作空间”进入文件管理。文件保存在统一数据目录的 `workspace/`，支持中文名称和多层文件夹；这些是普通用户文件，不按实体 ID 命名，也不注入 `schemaVersion` 或改写上传内容。删除会话或助手不会清理此目录。
+
+- 支持浏览、面包屑导航、刷新、新建文件和文件夹、重命名、移动、删除、单文件上传和下载。移动输入完整相对路径，目标父目录须已存在；同名冲突明确报错，不自动覆盖。只删除文件或空目录，删除前确认。
+- 文本编辑支持最多 2 MB 的 UTF-8 文件；Markdown 可切换预览，Ctrl/Cmd+S 保存。其他格式保留原始文件，可以下载后打开；上传和下载的单文件上限为 32 MB。系统文件选择器处理设备文件导入和导出，无云端上传步骤。下载取得已落盘文件的快照，不包含编辑器未保存的草稿。
+- 编辑草稿在页面本地，明确保存等待落盘；离开或重新读取前提示未保存修改。保存时在文件队列内比较内容 SHA-256，过时草稿不会覆盖新内容，也不会重建已被删除或移动的文件。编辑页在前台每 3 秒检查一次文件变化，收到应用内变更或恢复前台时也检查；发生外部变化时提示并保留草稿。
+- `WorkspaceNotifier` 是唯一可修改入口，目录列表按路径派生并按需释放；不会加载所有文件正文或缓存整个目录树。页面离开后，已提交的文件操作仍继续完成。
+- `WorkspaceFileStore` 在应用实例内串行协调读取、写入、移动和删除。写入采用刷新后的临时文件、原文件备份和替换，恢复记录位于 `data/.workspace-recovery/`，不出现在创作空间中。重启后在读取前恢复中断替换；未知恢复版本明确报错并保留记录。操作不是跨文件事务，也不承诺与外部进程原子协调。
+- 路径统一使用 `/` 分隔的相对路径，`.` 表示根目录；拒绝路径穿越、设备绝对路径、Windows 特殊文件名，以及符号链接和 junction 重定向。单个不支持或不可读项目单独提示，仍列出其他文件。
+
+助手编辑页的“工具与文件授权”与其他角色字段一起保存：`allTools: true` 默认允许所有已注册及未来新增工具；关闭后只允许字符串 `toolIds` 中的工具，空列表表示禁用全部。`allowedDirectories` 默认 `["."]`，空列表表示不允许访问文件；`deniedDirectories` 默认 `[]`。目录以相对路径字符串保存，按完整路径段匹配自身及子树，禁止优先；Windows 按不区分大小写比较。界面每行填写一个目录，不支持 glob、设备绝对路径或创作空间外目录。完整角色只读返回空授权，模型没有可写授权字段，v4 角色文件若附带授权字段会报错。用户自己的文件管理不受助手授权限制。
+
+`tools/workspace_tools.dart` 提供 `workspaceToolsProvider`，独立于 API 通信层，尚未接入聊天自动执行循环。由应用传入选定角色的稳定 ID，工具参数不能指定或覆盖身份：
+
+```dart
+final tools = ref.read(workspaceToolsProvider);
+final definitions = await tools.definitions(assistantId); // List<api.ToolDefinition>
+final output = await tools.executeCall(assistantId, completeToolCall);
+// output 为可 JSON 编码的 {ok: true, ...} 或 {ok: false, error: {code, message}}。
+```
+
+| 工具 ID | 参数与行为 |
+| --- | --- |
+| `workspace_list` | `path`、可选 `offset/limit`；直属列表，默认每页 200，最多 500 |
+| `workspace_read` | `path`、可选 `offset/limit`；UTF-8 正文与整个文件的 SHA-256 `revision`，默认 8000 / 最多 16000 个 Unicode 码点 |
+| `workspace_write` | `path/text`、可选 `expectedRevision`；新建省略版本，覆盖必须传当前版本，不提供强制覆盖 |
+| `workspace_mkdir` | `path`；新建单层目录，父目录必须存在 |
+| `workspace_move` | `source/destination`；移动或重命名，不覆盖目标 |
+| `workspace_delete` | `path`；永久删除文件或空目录，不递归删除 |
+
+工具读取和写入文本最多 2 MB，不暴露系统文件选择器、上传下载接口、任意 File 句柄或设备路径。工具 schema 和执行器都校验参数，未完成的工具调用不执行。工具结果不回传系统异常中的绝对路径；列表隐藏禁止条目及其错误名称，允许列出授权目录的祖先用于导航，但祖先只显示路径和类型。移动同时检查源与目标子树，包含禁止目录的父目录也不能整体移动或删除，防止将受限内容移入允许位置后读取。
+
+执行器每次调用都从唯一角色状态读取当前授权，文件队列开始执行、读取返回和写入替换前再校验；排队期间撤销授权或删除助手会拒绝该操作。已经开始的系统文件操作不会回滚为未发生，外部进程并发限制与文件管理一致。成功修改仍通过 `WorkspaceNotifier` 发布，刷新文件列表并提醒打开的编辑草稿。聊天工具调用循环、工具历史持久化及展示留到阶段 3。
 
 ## 预设
 
@@ -114,7 +151,7 @@ final collection = await ref.read(charactersProvider.future);
 
 `copyWith` 保留 ID 和具体类型；传入空字符串可清空提示词/简介，空列表可清空关系，`clearAvatar: true` 明确移除头像引用。`assistantCharactersProvider` / `roleplayCharactersProvider` 从 `charactersProvider` 派生类型列表，同时保留加载错误，没有独立可修改缓存。
 
-v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助手并保留 ID，头像置空、提示词置为空字符串；读取不改写原文件，v2 角色补齐空世界书引用，下一次显式保存时升级为 v3 并保留旧文件备份。不识别带额外字段的 v1 文件，也不将缺少 `kind` 或未知类型的 v2 文件默认为助手。旧版 `lib/chat-app/` 的完整角色仍需将来的导入模块转换。
+v1 骨架仅有 ID/名称，读取时通过明确的旧格式分支映射为助手并保留 ID，头像置空、提示词置为空字符串；读取不改写原文件，v2 角色补齐空世界书引用，v1/v2/v3 助手使用默认全部工具及整个创作空间授权，完整角色固定无工具。下一次显式保存时升级为 v4 并保留旧文件备份；v4 助手缺少或损坏授权配置会报错，不回退为全部允许。不识别带额外字段的 v1 文件，也不将缺少 `kind` 或未知类型的 v2 文件默认为助手。旧版 `lib/chat-app/` 的完整角色仍需将来的导入模块转换。
 
 角色不含预设绑定，生成按角色类别使用对应的应用级内置预设。类型转换操作留待后续实现。
 
@@ -183,7 +220,7 @@ await ref.read(chatProvider(conversation.id).notifier).moveTo(sent.message.id);
 
 公共文件层对同一文件的读写和删除排队，先写 `.tmp` 并 flush，再保留 `.bak` 后提交；正式文件缺失时从 `.bak` 恢复。备份仅保留上一版，不属于实体或未来分享导出的内容；这不是多文件事务，也不保证断电时文件系统元数据持久性。当前以单应用实例写入为前提，Windows 文件恢复行为有回归测试，Android 设备验证待后续接入。
 
-导入/导出、旧数据迁移、背景设置、通用文档附件、世界书管理界面及复杂激活规则、推理回传、工具执行及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
+导入/导出、旧数据迁移、背景设置、通用文档附件、世界书管理界面及复杂激活规则、推理回传、聊天工具调用循环及其他模块界面均留给后续阶段。当前不会初始化旧版控制器或读取旧版数据。
 
 验证：`flutter analyze lib/silly-chat test/silly_chat`、`flutter test --no-pub test/silly_chat`。
 

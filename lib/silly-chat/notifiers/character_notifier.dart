@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'entity_notifier.dart';
 import '../repositories/entity_repository.dart';
 import '../models/character.dart';
+import '../models/tool_permissions.dart';
 import '../repositories/character_repository.dart';
 
 final charactersProvider =
@@ -47,6 +48,14 @@ final roleplayCharactersProvider =
     });
 
 class CharacterNotifier extends EntityNotifier<Character> {
+  Future<void> setToolPermissions(String id, ToolPermissions permissions) =>
+      changeEntity(id, (character) {
+        if (character is! AssistantCharacter) {
+          throw StateError('角色不能配置工具授权');
+        }
+        return character.copyWith(toolPermissions: permissions);
+      });
+
   Future<void> setLorebookIds(String id, Iterable<String> ids) {
     final snapshot = List<String>.of(ids);
     return changeEntity(
@@ -64,6 +73,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
     String? avatarId,
     String prompt = '',
     Iterable<String> lorebookIds = const [],
+    ToolPermissions toolPermissions = const ToolPermissions.all(),
   }) async {
     final character = AssistantCharacter(
       id: const Uuid().v4(),
@@ -71,6 +81,7 @@ class CharacterNotifier extends EntityNotifier<Character> {
       avatarId: avatarId,
       prompt: prompt,
       lorebookIds: lorebookIds,
+      toolPermissions: toolPermissions,
     );
     await save(character);
     return character;

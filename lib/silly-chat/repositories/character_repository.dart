@@ -14,17 +14,33 @@ class CharacterRepository extends EntityRepository<Character> {
   CharacterRepository(JsonFileStore store) : super(store, 'characters');
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
-  Set<int> get supportedVersions => const {1, 2, 3};
+  Set<int> get supportedVersions => const {1, 2, 3, 4};
 
   @override
   Character decode(Map<String, dynamic> json) =>
       switch (json['schemaVersion']) {
         1 => Character.fromLegacyJson(json),
-        2 => Character.fromJson({...json, 'lorebookIds': <String>[]}),
-        3 => Character.fromJson(json),
+        2 => Character.fromJson({
+          ...json,
+          'lorebookIds': <String>[],
+          'toolPermissions': null,
+        }),
+        3 => Character.fromJson({...json, 'toolPermissions': null}),
+        4 => _decodeCurrent(json),
         _ => throw FormatException('不支持的角色版本: ${json['schemaVersion']}'),
       };
+
+  Character _decodeCurrent(Map<String, dynamic> json) {
+    if (json['kind'] == 'assistant' &&
+        json['toolPermissions'] is! Map<String, dynamic>) {
+      throw const FormatException('助手缺少工具授权配置');
+    }
+    if (json['kind'] == 'roleplay' && json.containsKey('toolPermissions')) {
+      throw const FormatException('角色不能配置工具授权');
+    }
+    return Character.fromJson(json);
+  }
 }

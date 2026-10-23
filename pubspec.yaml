@@ -45,6 +45,7 @@ dependencies:
   dio: ^5.8.0+1
   dio_http2_adapter: ^2.4.0 
   path: ^1.8.3
+  crypto: ^3.0.6
   image_picker: ^1.0.7
    
   get: ^4.7.2

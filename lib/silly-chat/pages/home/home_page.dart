@@ -6,6 +6,7 @@ import '../character/character_list_page.dart';
 import '../chat/chat_page.dart';
 import '../settings/settings_page.dart';
 import '../lorebook/lorebook_list_page.dart';
+import '../workspace/workspace_page.dart';
 
 /// 应用导航外壳。聊天窗口只通过回调请求导航，不创建或控制侧边栏。
 class HomePage extends StatefulWidget {
@@ -60,6 +61,12 @@ class _HomePageState extends State<HomePage> {
       onNewChat: () => _select(),
       onOpenCharacters: _openCharacters,
       onOpenSettings: _openSettings,
+      onOpenWorkspace: () {
+        _scaffoldKey.currentState?.closeDrawer();
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const WorkspacePage()));
+      },
       onOpenLorebooks: () {
         _scaffoldKey.currentState?.closeDrawer();
         Navigator.of(

@@ -1,4 +1,5 @@
 import 'named_entity.dart';
+import 'tool_permissions.dart';
 
 enum CharacterKind { assistant, roleplay }
 
@@ -17,6 +18,7 @@ sealed class Character extends NamedEntity {
   final List<String> lorebookIds;
 
   CharacterKind get kind;
+  ToolPermissions get toolPermissions;
 
   factory Character.fromJson(Map<String, dynamic> json) =>
       switch (json['kind']) {
@@ -26,6 +28,12 @@ sealed class Character extends NamedEntity {
           avatarId: json['avatarId'] as String?,
           prompt: json['prompt'] as String? ?? '',
           lorebookIds: (json['lorebookIds'] as List).cast<String>(),
+          toolPermissions:
+              json['toolPermissions'] == null
+                  ? const ToolPermissions.all()
+                  : ToolPermissions.fromJson(
+                    json['toolPermissions'] as Map<String, dynamic>,
+                  ),
         ),
         'roleplay' => RoleplayCharacter(
           id: json['id'] as String,
@@ -80,10 +88,20 @@ final class AssistantCharacter extends Character {
     super.avatarId,
     super.prompt,
     super.lorebookIds,
+    this.toolPermissions = const ToolPermissions.all(),
   });
 
   @override
+  final ToolPermissions toolPermissions;
+
+  @override
   CharacterKind get kind => CharacterKind.assistant;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    ...super.toJson(),
+    'toolPermissions': toolPermissions.toJson(),
+  };
 
   @override
   AssistantCharacter copyWith({
@@ -92,12 +110,14 @@ final class AssistantCharacter extends Character {
     bool clearAvatar = false,
     String? prompt,
     Iterable<String>? lorebookIds,
+    ToolPermissions? toolPermissions,
   }) => AssistantCharacter(
     id: id,
     name: name ?? this.name,
     avatarId: clearAvatar ? null : avatarId ?? this.avatarId,
     prompt: prompt ?? this.prompt,
     lorebookIds: lorebookIds ?? this.lorebookIds,
+    toolPermissions: toolPermissions ?? this.toolPermissions,
   );
 }
 
@@ -139,6 +159,9 @@ final class RoleplayCharacter extends Character {
 
   @override
   CharacterKind get kind => CharacterKind.roleplay;
+
+  @override
+  ToolPermissions get toolPermissions => const ToolPermissions.none();
 
   @override
   Map<String, dynamic> toJson() => {
