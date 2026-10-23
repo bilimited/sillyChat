@@ -30,6 +30,7 @@ import 'package:flutter_example/silly-chat/notifiers/chat_connection.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_reply_state.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/pages/chat/chat_page.dart';
+import 'package:flutter_example/silly-chat/pages/chat/chat_context_page.dart';
 import 'package:flutter_example/silly-chat/repositories/character_repository.dart';
 import 'package:flutter_example/silly-chat/repositories/conversation_repository.dart';
 import 'package:flutter_example/silly-chat/storage/json_file_store.dart';
@@ -139,8 +140,10 @@ void main() {
       if (done() &&
           (!settle ||
               find.byKey(const ValueKey('stop-reply')).evaluate().isEmpty)) {
-        if (settle) await tester.pumpAndSettle();
-        return;
+        if (!settle) return;
+        // 文件读取与图片解码需要真实异步调度，不能只推进动画的虚拟时钟。
+        await tester.pump(const Duration(milliseconds: 100));
+        if (done() && !tester.binding.hasScheduledFrame) return;
       }
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -190,94 +193,120 @@ void main() {
   Finder input() => find.byKey(const ValueKey('chat-input'));
   Finder send() => find.byKey(const ValueKey('send-message'));
 
-  testWidgets('lorebook tags stay local until the first message is sent', (
-    tester,
-  ) async {
-    final book =
-        (await tester.runAsync(
-          () => container.read(lorebooksProvider.notifier).create('世界设定'),
-        ))!;
-    await launch(tester);
+  Future<void> chooseBook(
+    WidgetTester tester,
+    String id, {
+    PointerDeviceKind kind = PointerDeviceKind.touch,
+  }) async {
     await tester.enterText(input(), '#');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey('suggest-lorebook-${book.id}')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(ValueKey('pending-lorebook-${book.id}')), findsOneWidget);
-    expect(tester.widget<IconButton>(send()).onPressed, isNull);
-    expect(container.read(conversationsProvider).requireValue.items, isEmpty);
-    await tester.tap(find.byKey(const ValueKey('toggle-chat-info')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(ValueKey('active-lorebook-${book.id}')), findsNothing);
-    await tester.enterText(input(), '你好');
-    await tester.pump();
-    await tester.tap(send());
+    await tester.tap(find.byKey(ValueKey('suggest-lorebook-$id')), kind: kind);
     await waitFor(
       tester,
-      () => find.byType(MessageBubble).evaluate().isNotEmpty,
+      () => !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
     );
-    expect(find.byKey(ValueKey('pending-lorebook-${book.id}')), findsNothing);
-    expect(find.byKey(ValueKey('active-lorebook-${book.id}')), findsOneWidget);
-    final id =
-        container.read(conversationsProvider).requireValue.items.single.id;
-    final saved = (await tester.runAsync(() => repository.get(id)))!;
-    expect(saved.lorebookIds, [book.id]);
-    expect(saved.messages.single.content, '你好');
-    expect(tester.takeException(), isNull);
-  });
+  }
+
+  Finder deactivate(String id) => find.descendant(
+    of: find.byKey(ValueKey('active-lorebook-$id')),
+    matching: find.byTooltip('停用世界书'),
+  );
 
   testWidgets(
-    'failed send retains tags and chat-only deactivation waits for disk',
+    'selecting a lorebook immediately creates and persists an empty chat',
+    (tester) async {
+      final book =
+          (await tester.runAsync(
+            () => container.read(lorebooksProvider.notifier).create('世界设定'),
+          ))!;
+      final bookId = book.id;
+      await launch(tester);
+      expect(find.byKey(const ValueKey('toggle-chat-info')), findsNothing);
+      expect(find.byKey(const ValueKey('chat-info-panel')), findsNothing);
+      await chooseBook(tester, bookId);
+      expect(find.byKey(ValueKey('active-lorebook-$bookId')), findsOneWidget);
+      expect(tester.widget<IconButton>(send()).onPressed, isNull);
+      final id =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      final saved = (await tester.runAsync(() => repository.get(id)))!;
+      expect(saved.lorebookIds, [bookId]);
+      expect(saved.messages, isEmpty);
+      expect(adapter.requests, isEmpty);
+      expect(tester.widget<TextField>(input()).controller!.text, isEmpty);
+      await tester.enterText(input(), '你好');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () => find.byType(MessageBubble).evaluate().isNotEmpty,
+      );
+      final sent = (await tester.runAsync(() => repository.get(id)))!;
+      expect(sent.lorebookIds, [bookId]);
+      expect(sent.messages.single.content, '你好');
+      expect(find.byKey(ValueKey('active-lorebook-$bookId')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'activation and deactivation wait for disk; message failure keeps activation',
     (tester) async {
       final conversation = await seed(tester);
       final book =
           (await tester.runAsync(
             () => container.read(lorebooksProvider.notifier).create('设定'),
           ))!;
+      final bookId = book.id;
       await launch(tester, id: conversation.id);
-      await tester.enterText(input(), '#');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('suggest-lorebook-${book.id}')));
-      await tester.pumpAndSettle();
-      await tester.enterText(input(), '草稿');
-      await tester.pump();
       repository.failSave = true;
-      await tester.tap(send());
-      await waitFor(
-        tester,
-        () => find.text('发送失败，输入已保留，请重试').evaluate().isNotEmpty,
-      );
-      expect(
-        find.byKey(ValueKey('pending-lorebook-${book.id}')),
-        findsOneWidget,
-      );
+      await chooseBook(tester, bookId);
+      expect(find.text('激活失败，请重试'), findsOneWidget);
+      expect(find.byKey(ValueKey('active-lorebook-$bookId')), findsNothing);
+      expect(tester.widget<TextField>(input()).controller!.text, '#');
       expect(
         container.read(chatProvider(conversation.id)).requireValue!.lorebookIds,
         isEmpty,
       );
       repository.failSave = false;
-      await tester.tap(send());
-      await waitFor(
-        tester,
-        () => find.byType(MessageBubble).evaluate().isNotEmpty,
-      );
-      await tester.tap(find.byKey(const ValueKey('toggle-chat-info')));
-      await tester.pumpAndSettle();
-      repository.failSave = true;
-      await tester.tap(find.byKey(ValueKey('deactivate-lorebook-${book.id}')));
-      await waitFor(tester, () => find.text('操作失败，请重试').evaluate().isNotEmpty);
-      expect(
-        find.byKey(ValueKey('active-lorebook-${book.id}')),
-        findsOneWidget,
-      );
-      repository.failSave = false;
-      await tester.tap(find.byKey(ValueKey('deactivate-lorebook-${book.id}')));
+      await tester.tap(find.byKey(ValueKey('suggest-lorebook-$bookId')));
       await waitFor(
         tester,
         () =>
             find
-                .byKey(ValueKey('active-lorebook-${book.id}'))
+                .byKey(ValueKey('active-lorebook-$bookId'))
                 .evaluate()
-                .isEmpty,
+                .isNotEmpty,
+      );
+      expect(
+        (await tester.runAsync(
+          () => repository.get(conversation.id),
+        ))!.messages,
+        isEmpty,
+      );
+      repository.failSave = true;
+      await tester.enterText(input(), '草稿');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () => find.text('发送失败，输入已保留，请重试').evaluate().isNotEmpty,
+      );
+      expect(find.byKey(ValueKey('active-lorebook-$bookId')), findsOneWidget);
+      expect(
+        (await tester.runAsync(
+          () => repository.get(conversation.id),
+        ))!.lorebookIds,
+        [bookId],
+      );
+      await tester.tap(deactivate(bookId));
+      await waitFor(tester, () => find.text('操作失败，请重试').evaluate().isNotEmpty);
+      expect(find.byKey(ValueKey('active-lorebook-$bookId')), findsOneWidget);
+      repository.failSave = false;
+      await tester.tap(deactivate(bookId));
+      await waitFor(
+        tester,
+        () =>
+            find.byKey(ValueKey('active-lorebook-$bookId')).evaluate().isEmpty,
       );
       expect(
         (await tester.runAsync(
@@ -287,71 +316,108 @@ void main() {
       );
       await tester.enterText(input(), '#');
       await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('suggest-lorebook-$bookId')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'inherited capsules merge and completion excludes bindings to any character',
+    (tester) async {
+      final conversation = await seed(tester);
+      await tester.runAsync(() async {
+        final books = container.read(lorebooksProvider.notifier);
+        for (final id in [
+          'global',
+          'bound',
+          'other',
+          'assistant-bound',
+          'local',
+          'available',
+        ]) {
+          await books.save(Lorebook(id: id, name: id));
+        }
+        await container.read(settingsProvider.notifier).setGlobalLorebookIds([
+          'global',
+        ]);
+        await container.read(charactersProvider.notifier).setLorebookIds(
+          'role',
+          ['bound'],
+        );
+        await container
+            .read(charactersProvider.notifier)
+            .createRoleplay('其他角色', lorebookIds: ['other']);
+        await container.read(charactersProvider.notifier).setLorebookIds(
+          'assistant',
+          ['assistant-bound'],
+        );
+        await container
+            .read(chatProvider(conversation.id).notifier)
+            .setLorebookIds(['global', 'bound', 'local', 'missing']);
+      });
+      await launch(tester, id: conversation.id);
       expect(
-        find.byKey(ValueKey('suggest-lorebook-${book.id}')),
+        find.byKey(const ValueKey('inherited-lorebook-chip')),
+        findsOneWidget,
+      );
+      expect(find.text('+2'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('active-lorebook-global')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('active-lorebook-bound')), findsNothing);
+      expect(deactivate('local'), findsOneWidget);
+      expect(deactivate('missing'), findsOneWidget);
+      await tester.enterText(input(), '#');
+      await tester.pumpAndSettle();
+      for (final id in [
+        'global',
+        'bound',
+        'other',
+        'assistant-bound',
+        'local',
+      ]) {
+        expect(find.byKey(ValueKey('suggest-lorebook-$id')), findsNothing);
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('suggest-lorebook-available')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await waitFor(
+        tester,
+        () =>
+            find
+                .byKey(const ValueKey('active-lorebook-available'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      await tester.runAsync(
+        () =>
+            container.read(settingsProvider.notifier).setGlobalLorebookIds([]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('+2'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('inherited-lorebook-chip')),
+          matching: find.text('bound'),
+        ),
+        findsOneWidget,
+      );
+      await tester.runAsync(
+        () => container
+            .read(charactersProvider.notifier)
+            .setLorebookIds('assistant', []),
+      );
+      await tester.enterText(input(), '#');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('suggest-lorebook-assistant-bound')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
     },
   );
-
-  testWidgets('inherited books cannot be deactivated or selected again', (
-    tester,
-  ) async {
-    final conversation = await seed(tester);
-    await tester.runAsync(() async {
-      final books = container.read(lorebooksProvider.notifier);
-      for (final id in ['global', 'bound', 'local', 'available']) {
-        await books.save(Lorebook(id: id, name: id));
-      }
-      await container.read(settingsProvider.notifier).setGlobalLorebookIds([
-        'global',
-      ]);
-      await container.read(charactersProvider.notifier).setLorebookIds('role', [
-        'bound',
-      ]);
-      await container
-          .read(chatProvider(conversation.id).notifier)
-          .setLorebookIds(['global', 'bound', 'local', 'missing']);
-    });
-    await launch(tester, id: conversation.id);
-    await tester.tap(find.byKey(const ValueKey('toggle-chat-info')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('deactivate-lorebook-global')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey('deactivate-lorebook-bound')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey('deactivate-lorebook-local')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('deactivate-lorebook-missing')),
-      findsOneWidget,
-    );
-    expect(find.textContaining('已删除或不存在'), findsOneWidget);
-    await tester.enterText(input(), '#');
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('suggest-lorebook-global')), findsNothing);
-    expect(find.byKey(const ValueKey('suggest-lorebook-bound')), findsNothing);
-    expect(find.byKey(const ValueKey('suggest-lorebook-local')), findsNothing);
-    await tester.tap(
-      find.byKey(const ValueKey('suggest-lorebook-available')),
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(input(), '#');
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('suggest-lorebook-available')),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets(
     'completion filters only at input start and supports keyboard and IME',
@@ -377,8 +443,14 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pending-lorebook-b')), findsOneWidget);
+      await waitFor(
+        tester,
+        () =>
+            find
+                .byKey(const ValueKey('active-lorebook-b'))
+                .evaluate()
+                .isNotEmpty,
+      );
       expect(tester.widget<TextField>(input()).controller!.text, isEmpty);
       await tester.enterText(input(), '#');
       final controller = tester.widget<TextField>(input()).controller!;
@@ -392,52 +464,62 @@ void main() {
       controller.value = controller.value.copyWith(composing: TextRange.empty);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pending-lorebook-a')), findsOneWidget);
+      await waitFor(
+        tester,
+        () =>
+            find
+                .byKey(const ValueKey('active-lorebook-a'))
+                .evaluate()
+                .isNotEmpty,
+      );
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets(
-    'info panel and completion fit above a phone keyboard with tags',
-    (tester) async {
-      await tester.runAsync(() async {
-        final books = container.read(lorebooksProvider.notifier);
-        for (final id in ['a', 'b', 'c']) {
-          await books.save(Lorebook(id: id, name: '较长的世界设定名称 $id'));
-        }
-      });
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1;
-      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetViewInsets);
-      await launch(tester);
-      await tester.tap(find.byKey(const ValueKey('toggle-chat-info')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: 'expanded without tags');
-      await tester.enterText(input(), '#');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('suggest-lorebook-a')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: 'one tag');
-      await tester.enterText(input(), '#');
-      await tester.pumpAndSettle();
-      final popup = find.byKey(const ValueKey('input-autocomplete'));
-      expect(tester.getTopLeft(popup).dy, greaterThanOrEqualTo(0));
-      expect(
-        tester.getBottomRight(popup).dy,
-        lessThanOrEqualTo(tester.getTopLeft(find.byType(ChatComposer)).dy),
-      );
-      expect(tester.getBottomRight(send()).dy, lessThanOrEqualTo(288));
-      await tester.tap(find.byKey(const ValueKey('suggest-lorebook-b')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('pending-lorebook-a')), findsOneWidget);
-      expect(find.byKey(const ValueKey('pending-lorebook-b')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('compact completion and capsules fit above a phone keyboard', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final books = container.read(lorebooksProvider.notifier);
+      for (final id in ['a', 'b', 'c', 'global']) {
+        await books.save(Lorebook(id: id, name: '较长的世界设定名称 $id'));
+      }
+      await container.read(settingsProvider.notifier).setGlobalLorebookIds([
+        'global',
+      ]);
+    });
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await launch(tester);
+    await chooseBook(tester, 'a');
+    await tester.enterText(input(), '#');
+    await tester.pumpAndSettle();
+    final popup = find.byKey(const ValueKey('input-autocomplete'));
+    expect(tester.getTopLeft(popup).dy, greaterThanOrEqualTo(0));
+    expect(tester.getSize(popup).height, lessThanOrEqualTo(180));
+    expect(tester.getSize(popup).width, lessThanOrEqualTo(320));
+    expect(
+      tester.getSize(find.byKey(const ValueKey('suggest-lorebook-b'))).height,
+      lessThanOrEqualTo(36),
+    );
+    expect(
+      tester.getBottomRight(popup).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(ChatComposer)).dy),
+    );
+    await tester.tap(find.byKey(const ValueKey('suggest-lorebook-b')));
+    await waitFor(
+      tester,
+      () => !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+    );
+    expect(find.byKey(const ValueKey('active-lorebook-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('active-lorebook-b')), findsOneWidget);
+    expect(tester.getBottomRight(send()).dy, lessThanOrEqualTo(288));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'unsupported image model preserves draft without creating a conversation',
@@ -710,10 +792,92 @@ void main() {
   );
 
   testWidgets(
+    'chat info opens the complete context without sending or changing the draft',
+    (tester) async {
+      final conversation = await seed(tester);
+      await tester.runAsync(() async {
+        final chat = container.read(chatProvider(conversation.id).notifier);
+        await chat.send('已保存的问题');
+        final books = container.read(lorebooksProvider.notifier);
+        final book = await books.create('背景');
+        await books.createEntry(book.id, '条目', content: '注入的背景');
+        await container
+            .read(chatProvider(conversation.id).notifier)
+            .activateLorebook(book.id);
+      });
+      await launch(tester, id: conversation.id);
+      expect(find.byTooltip('打开设置'), findsNothing);
+      expect(find.byTooltip('编辑当前角色'), findsNothing);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.view_sidebar_outlined),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(input(), '未发送的草稿');
+      await tester.tap(find.byTooltip('聊天信息'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('检视上下文'));
+      await waitFor(
+        tester,
+        () => find.text('1 · system').evaluate().isNotEmpty,
+      );
+      expect(find.byType(ChatContextPage), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('注入的背景'), findsOneWidget);
+      expect(find.textContaining('温和的旅人'), findsOneWidget);
+      expect(find.text('已保存的问题'), findsOneWidget);
+      expect(find.text('未发送的草稿'), findsNothing);
+      expect(adapter.requests, isEmpty);
+      expect(
+        (await tester.runAsync(
+          () => repository.get(conversation.id),
+        ))!.messages,
+        hasLength(1),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input()).controller!.text, '未发送的草稿');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'context inspection supports an unsaved chat and retrying failures',
+    (tester) async {
+      await launch(tester);
+      final characters = await tester.runAsync(
+        () => container.read(characterRepositoryProvider.future),
+      );
+      await tester.runAsync(() => characters!.delete(character.id));
+      await tester.tap(find.byTooltip('聊天信息'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('检视上下文'));
+      await waitFor(
+        tester,
+        () => find.textContaining('上下文构建失败').evaluate().isNotEmpty,
+      );
+      await tester.runAsync(() => characters!.save(character));
+      await tester.tap(find.text('重试'));
+      await waitFor(
+        tester,
+        () => find.text('1 · system').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('温和的旅人'), findsOneWidget);
+      expect((await tester.runAsync(repository.listSummaries))!.items, isEmpty);
+      expect(adapter.requests, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'standalone chat lazily creates one conversation and sends multiline content',
     (tester) async {
       await launch(tester);
-      expect(find.byTooltip('打开侧边栏'), findsNothing);
+      expect(find.byTooltip('打开导航菜单'), findsNothing);
       expect(tester.widget<IconButton>(send()).onPressed, isNull);
       expect((await tester.runAsync(repository.listSummaries))!.items, isEmpty);
       await tester.enterText(input(), '第一行\n第二行');
@@ -907,7 +1071,7 @@ void main() {
             .send('已保存的历史消息'),
       );
       await launch(tester, app: true);
-      await tester.tap(find.byTooltip('打开侧边栏'));
+      await tester.tap(find.byTooltip('打开导航菜单'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(ValueKey('open-conversation-${conversation.id}')),
@@ -921,7 +1085,7 @@ void main() {
       );
       expect(find.text('已保存的历史消息'), findsOneWidget);
       await tester.enterText(input(), '旧会话草稿');
-      await tester.tap(find.byTooltip('打开侧边栏'));
+      await tester.tap(find.byTooltip('打开导航菜单'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('new-chat')));
       await tester.pumpAndSettle();

@@ -116,7 +116,7 @@ void main() {
     'drawer creates a book with depth entry, toggles global activation and deletes',
     (tester) async {
       await launch(tester, const HomePage());
-      await tester.tap(find.byTooltip('打开侧边栏'));
+      await tester.tap(find.byTooltip('打开导航菜单'));
       await tester.pumpAndSettle();
       await tester.tap(key('open-lorebooks'));
       await tester.pumpAndSettle();

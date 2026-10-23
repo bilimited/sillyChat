@@ -98,7 +98,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('打开侧边栏'));
+    await tester.tap(find.byTooltip('打开导航菜单'));
     await tester.pumpAndSettle();
     await tap(tester, key('open-settings'));
   }

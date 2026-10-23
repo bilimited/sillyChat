@@ -22,12 +22,14 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
   Future<DirectConversation> createDirect(
     String name, {
     required String characterId,
+    Iterable<String> lorebookIds = const [],
   }) async {
     final now = DateTime.now().toUtc();
     final conversation = DirectConversation(
       id: const Uuid().v4(),
       name: name,
       characterId: characterId,
+      lorebookIds: lorebookIds,
       createdAt: now,
       updatedAt: now,
     );

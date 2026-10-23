@@ -366,7 +366,7 @@ void main() {
     (tester) async {
       await tester.runAsync(() => container.read(charactersProvider.future));
       await launch(tester, const HomePage());
-      await tester.tap(find.byTooltip('打开侧边栏'));
+      await tester.tap(find.byTooltip('打开导航菜单'));
       await tester.pumpAndSettle();
       expect(key('open-presets'), findsNothing);
       expect(find.text('预设'), findsNothing);

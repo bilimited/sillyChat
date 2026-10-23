@@ -123,15 +123,94 @@ void main() {
   });
 
   test(
-    'pending lorebooks commit with the message and affect its first reply',
+    'inspection matches the next reply context with presets, lorebooks and active versions',
     () async {
       final books = container.read(lorebooksProvider.notifier);
-      final book = await books.create('待激活');
+      final book = await books.create('背景');
+      await books.createEntry(book.id, '条目', content: '世界设定');
+      await container
+          .read(presetsProvider.notifier)
+          .save(
+            Preset.builtIn(character.kind).copyWith(
+              entries: [
+                const TextPromptEntry(
+                  id: 'role',
+                  name: '角色',
+                  content: '{{char}} / {{prompt}}',
+                ),
+                const LorebookSlotPromptEntry(
+                  id: 'lore',
+                  name: '世界书',
+                  slotKey: 'before_character',
+                ),
+                const HistoryPromptEntry(id: 'history', name: '历史'),
+              ],
+            ),
+          );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.activateLorebook(book.id);
+      final sent = await chat.send('旧问题');
+      await chat.editMessage(sent.message.id, '修改后的问题');
+      final snapshot =
+          container.read(chatProvider(id)).requireValue! as DirectConversation;
+      final provider = chatContextInspectionProvider(snapshot);
+      final subscription = container.listen(provider, (_, __) {});
+      addTearDown(subscription.close);
+      final preview = await container.read(provider.future);
+      expect(preview.messages.map((m) => m.text), [
+        '助手 / 角色提示词',
+        '世界设定',
+        '修改后的问题',
+      ]);
+      expect(adapter.requests, isEmpty);
+      expect((await repository.get(id))!.toJson(), snapshot.toJson());
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final wire = (adapter.requests.single.data as Map)['messages'] as List;
+      expect(
+        wire.map((m) => m['content']),
+        preview.messages.map((m) => m.text),
+      );
+      expect(
+        wire.map((m) => m['role']),
+        preview.messages.map((m) => m.role.name),
+      );
+    },
+  );
+
+  test(
+    'inspection resolves image bytes without requiring an API call',
+    () async {
+      final image = await testImage();
+      await (await container.read(
+        attachmentRepositoryProvider.future,
+      )).save(image);
+      await container
+          .read(chatProvider(id).notifier)
+          .send('图片问题', attachmentIds: [image.attachment.id]);
+      final snapshot =
+          container.read(chatProvider(id)).requireValue! as DirectConversation;
+      final provider = chatContextInspectionProvider(snapshot);
+      final subscription = container.listen(provider, (_, __) {});
+      addTearDown(subscription.close);
+      final result = await container.read(provider.future);
+      final part = result.messages.last.parts.whereType<ImagePart>().single;
+      expect(Uri.parse(part.url).data!.contentAsBytes(), image.bytes);
+      expect(adapter.requests, isEmpty);
+      expect((await repository.get(id))!.toJson(), snapshot.toJson());
+    },
+  );
+
+  test(
+    'lorebooks activate independently of messages and affect the next reply',
+    () async {
+      final books = container.read(lorebooksProvider.notifier);
+      final book = await books.create('手动激活');
       await books.createEntry(book.id, '设定', content: '新世界设定');
       final chat = container.read(chatProvider(id).notifier);
       repository.failSave = true;
       await expectLater(
-        chat.sendAndReply('问题', lorebookIds: [book.id]),
+        chat.activateLorebook(book.id),
         throwsA(isA<FileSystemException>()),
       );
       expect(
@@ -141,7 +220,12 @@ void main() {
       expect((await repository.get(id))!.messages, isEmpty);
       expect(adapter.requests, isEmpty);
       repository.failSave = false;
-      await chat.sendAndReply('问题', lorebookIds: [book.id, book.id]);
+      await chat.activateLorebook(book.id);
+      await chat.activateLorebook(book.id);
+      expect((await repository.get(id))!.lorebookIds, [book.id]);
+      expect((await repository.get(id))!.messages, isEmpty);
+      expect(adapter.requests, isEmpty);
+      await chat.sendAndReply('问题');
       await until(() => !container.read(chatReplyProvider(id)).running);
       final saved = (await repository.get(id))!;
       expect(saved.lorebookIds, [book.id]);
@@ -153,12 +237,59 @@ void main() {
         ['新世界设定', '角色提示词', '问题'],
       );
       await books.delete(book.id);
-      await expectLater(
-        chat.sendAndReply('不能提交', lorebookIds: [book.id]),
-        throwsFormatException,
-      );
+      await expectLater(chat.activateLorebook(book.id), throwsFormatException);
       expect((await repository.get(id))!.messages, hasLength(2));
       expect(adapter.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'manual activation rejects bindings to any character and failed new-chat saves leave no chat',
+    () async {
+      final book = await container
+          .read(lorebooksProvider.notifier)
+          .create('角色书');
+      final characters = container.read(charactersProvider.notifier);
+      final other = await characters.createRoleplay(
+        '其他角色',
+        lorebookIds: [book.id],
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await expectLater(chat.activateLorebook(book.id), throwsFormatException);
+      await expectLater(
+        container
+            .read(conversationsProvider.notifier)
+            .createDirect(
+              '新聊天',
+              characterId: character.id,
+              lorebookIds: [book.id],
+            ),
+        throwsFormatException,
+      );
+      expect((await repository.listSummaries()).items, hasLength(1));
+      await characters.setLorebookIds(other.id, []);
+      repository.failSave = true;
+      await expectLater(
+        container
+            .read(conversationsProvider.notifier)
+            .createDirect(
+              '新聊天',
+              characterId: character.id,
+              lorebookIds: [book.id],
+            ),
+        throwsA(isA<FileSystemException>()),
+      );
+      repository.failSave = false;
+      expect((await repository.listSummaries()).items, hasLength(1));
+      final created = await container
+          .read(conversationsProvider.notifier)
+          .createDirect(
+            '新聊天',
+            characterId: character.id,
+            lorebookIds: [book.id],
+          );
+      expect((await repository.get(created.id))!.lorebookIds, [book.id]);
+      expect((await repository.get(created.id))!.messages, isEmpty);
     },
   );
 

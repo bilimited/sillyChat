@@ -12,6 +12,15 @@ final charactersProvider =
       retry: (_, __) => null,
     );
 
+/// 反向查询从唯一角色状态派生，不在世界书中重复持久化绑定。
+final characterBoundLorebookIdsProvider = Provider<Set<String>>((ref) {
+  final characters = ref.watch(charactersProvider).asData?.value;
+  return Set.unmodifiable({
+    for (final character in characters?.items ?? <Character>[])
+      ...character.lorebookIds,
+  });
+});
+
 /// 类型列表从同一份角色状态派生，同时保留逐文件加载错误。
 final assistantCharactersProvider =
     Provider<AsyncValue<EntityCollection<AssistantCharacter>>>((ref) {

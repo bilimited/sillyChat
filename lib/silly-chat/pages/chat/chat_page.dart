@@ -21,13 +21,14 @@ import '../../notifiers/chat_reply_state.dart';
 import '../../notifiers/conversation_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/chat_composer.dart';
-import '../../widgets/chat_info_panel.dart';
+import '../../widgets/chat_lorebook_chips.dart';
 import '../../widgets/input_autocomplete.dart';
 import '../../widgets/message_bubble.dart';
 import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
 import '../../widgets/conversation_index_warning.dart';
 import 'message_editor_dialog.dart';
+import 'chat_context_page.dart';
 
 /// 普通聊天窗口。外部导航通过回调注入，不依赖侧边栏或角色管理页面。
 /// 切换会话时由外层传入新的 key，以隔离草稿、选择和滚动位置。
@@ -38,9 +39,7 @@ class ChatPage extends ConsumerStatefulWidget {
     this.characterId,
     this.onOpenNavigation,
     this.onChooseCharacter,
-    this.onEditCharacter,
     this.onConversationCreated,
-    this.onOpenSettings,
     this.localSender = const UserSender(),
     this.messageBodyStyle,
     this.showMessageAvatars = true,
@@ -51,9 +50,7 @@ class ChatPage extends ConsumerStatefulWidget {
   final String? characterId;
   final VoidCallback? onOpenNavigation;
   final VoidCallback? onChooseCharacter;
-  final ValueChanged<Character>? onEditCharacter;
   final ValueChanged<String>? onConversationCreated;
-  final VoidCallback? onOpenSettings;
 
   /// 当前展示视角；不改变消息身份或发送/生成业务规则。
   final MessageSender localSender;
@@ -73,8 +70,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   String? _selectedMessageId;
   String? _sendError;
   final _images = <ImageDraft>[];
-  final _pendingLorebookIds = <String>[];
-  bool _infoExpanded = false;
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
@@ -99,7 +94,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       return;
     final text = _input.text;
     final images = List<ImageDraft>.of(_images);
-    final lorebookIds = List<String>.of(_pendingLorebookIds);
     // 操作可以在页面离开后继续，不在异步间隙后访问 WidgetRef。
     final container = ProviderScope.containerOf(context, listen: false);
     var id = _conversationId;
@@ -145,14 +139,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           .sendAndReply(
             text,
             images: images,
-            lorebookIds: lorebookIds,
             approvedImageModelKey: approval.modelKey,
           );
       if (!mounted) return;
       _input.clear();
       setState(() {
         _images.clear();
-        _pendingLorebookIds.clear();
         _selectedMessageId = null;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,6 +174,42 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       return null;
     }
     return value.text.substring(1).trim().toLowerCase();
+  }
+
+  Future<void> _activateLorebook(Lorebook book, Character? character) async {
+    if (_changingMessage || _sending || _pickingImages) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final input = _input.value;
+    setState(() => _changingMessage = true);
+    try {
+      final id = _conversationId;
+      if (id == null) {
+        if (character == null) throw StateError('请先选择角色或助手');
+        final conversation = await container
+            .read(conversationsProvider.notifier)
+            .createDirect(
+              character.name,
+              characterId: character.id,
+              lorebookIds: [book.id],
+            );
+        if (!mounted) return;
+        setState(() => _conversationId = conversation.id);
+        widget.onConversationCreated?.call(conversation.id);
+      } else {
+        await container
+            .read(chatProvider(id).notifier)
+            .activateLorebook(book.id);
+      }
+      if (mounted && _input.value == input) _input.clear();
+    } catch (error) {
+      _notice(switch (error) {
+        FormatException(:final message) => message,
+        StateError(:final message) => message,
+        _ => '激活失败，请重试',
+      });
+    } finally {
+      if (mounted) setState(() => _changingMessage = false);
+    }
   }
 
   Future<void> _pickImages() async {
@@ -468,9 +496,56 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  Future<void> _openChatInfo(
+    Conversation? conversation,
+    Character? character,
+  ) async {
+    final now = DateTime.now();
+    final snapshot =
+        conversation is DirectConversation
+            ? conversation
+            : _conversationId == null && character != null
+            ? DirectConversation(
+              id: 'context-preview',
+              name: character.name,
+              characterId: character.id,
+              createdAt: now,
+              updatedAt: now,
+            )
+            : null;
+    final inspect = await showDialog<bool>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('聊天信息'),
+            content: const SizedBox(width: 360, height: 80),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('关闭'),
+              ),
+              FilledButton.tonal(
+                onPressed:
+                    snapshot == null
+                        ? null
+                        : () => Navigator.pop(context, true),
+                child: const Text('检视上下文'),
+              ),
+            ],
+          ),
+    );
+    if (inspect != true || snapshot == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChatContextPage(conversation: snapshot),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final characters = ref.watch(charactersProvider);
+    final boundLorebookIds = ref.watch(characterBoundLorebookIdsProvider);
     final byId = {
       for (final c in characters.asData?.value.items ?? <Character>[]) c.id: c,
     };
@@ -584,7 +659,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             widget.onOpenNavigation == null
                 ? null
                 : IconButton(
-                  tooltip: '打开侧边栏',
+                  tooltip: '打开导航菜单',
                   onPressed: widget.onOpenNavigation,
                   icon: const Icon(Icons.menu_rounded),
                 ),
@@ -604,49 +679,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ],
         ),
         actions: [
-          if (widget.onOpenSettings != null)
-            IconButton(
-              tooltip: '打开设置',
-              onPressed: widget.onOpenSettings,
-              icon: const Icon(Icons.settings_outlined),
-            ),
-          if (character != null && widget.onEditCharacter != null)
-            IconButton(
-              tooltip: '编辑当前角色',
-              onPressed: () => widget.onEditCharacter!(character),
-              icon: const Icon(Icons.edit_outlined),
-            ),
+          IconButton(
+            tooltip: '聊天信息',
+            onPressed: () => _openChatInfo(conversation, character),
+            icon: const Icon(Icons.info_outline_rounded),
+          ),
+          const IconButton(
+            tooltip: '打开侧边栏',
+            onPressed: null,
+            icon: Icon(Icons.view_sidebar_outlined),
+          ),
         ],
       ),
       body: SafeArea(
         top: false,
         child: Column(
           children: [
-            ChatInfoToggle(
-              expanded: _infoExpanded,
-              onPressed: () => setState(() => _infoExpanded = !_infoExpanded),
-            ),
-            Flexible(
-              flex: _infoExpanded ? 1 : 0,
-              fit: FlexFit.loose,
-              child: AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                alignment: Alignment.topCenter,
-                child:
-                    !_infoExpanded
-                        ? const SizedBox.shrink()
-                        : ChatInfoPanel(
-                          sources: sources,
-                          sourcesUnavailable: sourcesUnavailable,
-                          onDeactivate:
-                              busy || conversation == null || sourcesUnavailable
-                                  ? null
-                                  : (bookId) => _changeMessage(
-                                    (chat) => chat.deactivateLorebook(bookId),
-                                  ),
-                        ),
-              ),
-            ),
             const ConversationIndexWarning(),
             if (missing && conversation != null)
               Padding(
@@ -713,9 +761,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                     : booksById.values.where(
                                       (book) =>
                                           !sources.containsKey(book.id) &&
-                                          !_pendingLorebookIds.contains(
-                                            book.id,
-                                          ) &&
+                                          !boundLorebookIds.contains(book.id) &&
                                           book.name.toLowerCase().contains(
                                             query,
                                           ),
@@ -726,12 +772,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               children: [
                                 const Icon(
                                   Icons.auto_stories_outlined,
-                                  size: 20,
+                                  size: 16,
                                 ),
-                                const SizedBox(width: 12),
+                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     book.name,
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -777,51 +825,26 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                           ? '没有可选的匹配世界书，部分世界书无法读取。'
                                           : '没有可选的匹配世界书',
                                     ),
-                        onSelected: (book) {
-                          setState(() => _pendingLorebookIds.add(book.id));
-                          _input.clear();
-                        },
+                        onSelected:
+                            (book) => _activateLorebook(book, character),
                         child: ChatComposer(
                           controller: _input,
                           focusNode: _inputFocus,
                           enabled: ready && !characters.hasError,
                           busy: busy,
                           references:
-                              _pendingLorebookIds.isEmpty
+                              sources.isEmpty
                                   ? null
-                                  : Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      children: [
-                                        for (final bookId
-                                            in _pendingLorebookIds)
-                                          InputChip(
-                                            key: ValueKey(
-                                              'pending-lorebook-$bookId',
-                                            ),
-                                            tooltip: '发送消息后激活',
-                                            label: ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 200,
-                                              ),
-                                              child: Text(
-                                                '# ${booksById[bookId]?.name ?? "世界书不可用"}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
+                                  : ChatLorebookChips(
+                                    sources: sources,
+                                    onDeactivate:
+                                        busy || sourcesUnavailable
+                                            ? null
+                                            : (bookId) => _changeMessage(
+                                              (chat) => chat.deactivateLorebook(
+                                                bookId,
                                               ),
                                             ),
-                                            onDeleted:
-                                                busy
-                                                    ? null
-                                                    : () => setState(
-                                                      () => _pendingLorebookIds
-                                                          .remove(bookId),
-                                                    ),
-                                          ),
-                                      ],
-                                    ),
                                   ),
                           images: _images,
                           onAddImages: _pickImages,

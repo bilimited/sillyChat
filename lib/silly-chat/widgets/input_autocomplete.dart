@@ -34,6 +34,7 @@ class InputAutocomplete<T extends Object> extends StatefulWidget {
 
 class _InputAutocompleteState<T extends Object>
     extends State<InputAutocomplete<T>> {
+  static const _optionHeight = 36.0;
   final _portal = OverlayPortalController();
   final _link = LayerLink();
   final _anchor = GlobalKey();
@@ -60,6 +61,7 @@ class _InputAutocompleteState<T extends Object>
   @override
   void didUpdateWidget(covariant InputAutocomplete<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!oldWidget.enabled && widget.enabled) _dismissedText = null;
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_refresh);
       widget.controller.addListener(_refresh);
@@ -135,8 +137,8 @@ class _InputAutocompleteState<T extends Object>
     if (direction == 0) return KeyEventResult.ignored;
     setState(() => _selected = (index + direction) % options.length);
     if (_scroll.hasClients) {
-      final top = _selected * 56.0;
-      final bottom = top + 56;
+      final top = _selected * _optionHeight;
+      final bottom = top + _optionHeight;
       final position = _scroll.position;
       if (top < position.pixels) {
         _scroll.jumpTo(top);
@@ -166,25 +168,28 @@ class _InputAutocompleteState<T extends Object>
     return Positioned(
       top: 0,
       left: 0,
-      width: box.size.width,
+      width: math.min(320, box.size.width),
       child: CompositedTransformFollower(
         link: _link,
         showWhenUnlinked: false,
         targetAnchor: Alignment.topLeft,
         followerAnchor: Alignment.bottomLeft,
-        offset: const Offset(0, -8),
+        offset: const Offset(0, -4),
         child: TextFieldTapRegion(
           child: Material(
             key: const ValueKey('input-autocomplete'),
-            elevation: 6,
-            borderRadius: BorderRadius.circular(16),
+            elevation: 4,
+            borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: math.min(280, available)),
+              constraints: BoxConstraints(maxHeight: math.min(180, available)),
               child:
                   options.isEmpty
                       ? SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         child:
                             widget.placeholderBuilder?.call(context) ??
                             const Text('没有匹配项'),
@@ -193,7 +198,7 @@ class _InputAutocompleteState<T extends Object>
                         controller: _scroll,
                         shrinkWrap: true,
                         padding: EdgeInsets.zero,
-                        itemExtent: 56,
+                        itemExtent: _optionHeight,
                         itemCount: options.length,
                         itemBuilder:
                             (context, index) => Semantics(
@@ -209,7 +214,7 @@ class _InputAutocompleteState<T extends Object>
                                           ).colorScheme.secondaryContainer
                                           : null,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
+                                    horizontal: 12,
                                   ),
                                   child: Align(
                                     alignment: Alignment.centerLeft,

@@ -12,7 +12,9 @@ import 'chat_images.dart';
 import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
 import 'conversation_notifier.dart';
+import 'character_notifier.dart';
 import 'chat_connection.dart';
+import 'chat_context.dart';
 import 'chat_reply_state.dart';
 import 'preset_notifier.dart';
 import 'lorebook_notifier.dart';
@@ -24,6 +26,50 @@ final chatProvider = AsyncNotifierProvider.autoDispose
       ChatNotifier.new,
       retry: (_, __) => null,
     );
+
+/// 只构建打开检视页时的会话快照，不发起生成或修改聊天记录。
+final chatContextInspectionProvider = FutureProvider.autoDispose
+    .family<ChatContextResult, DirectConversation>((ref, conversation) async {
+      final result = await _buildReplyContext(ref, conversation);
+      final messages = await ref
+          .read(chatImagesProvider)
+          .hydrate(result.messages);
+      return ChatContextResult(
+        messages: messages,
+        diagnostics: result.diagnostics,
+        lorebookSources: result.lorebookSources,
+        lorebookEntries: result.lorebookEntries,
+      );
+    }, retry: (_, __) => null);
+
+/// 实际发送与检视共用预设解析、变量替换和世界书筛选/注入流程。
+Future<ChatContextResult> _buildReplyContext(
+  Ref ref,
+  DirectConversation conversation, {
+  String? regenerateMessageId,
+}) async {
+  final characters = await ref.read(characterRepositoryProvider.future);
+  final character = await characters.get(conversation.characterId);
+  if (character == null)
+    throw StateError('回复角色不存在: ${conversation.characterId}');
+  final requestTime = DateTime.now();
+  final preset = await ref
+      .read(presetsProvider.notifier)
+      .resolve(character.kind);
+  final settings = await ref.read(settingsProvider.future);
+  final lorebooks = await ref.read(lorebooksProvider.future);
+  return buildLorebookChatContext(
+    conversation: conversation,
+    characters: {character.id: character},
+    regenerateMessageId: regenerateMessageId,
+    preset: preset,
+    now: requestTime,
+    imageForId: ChatImages.reference,
+    globalLorebookIds: settings.globalLorebookIds,
+    lorebooks: lorebooks,
+    evaluate: ref.read(lorebookEvaluatorProvider),
+  );
+}
 
 /// 每个 ID 唯一的完整会话状态。普通修改落盘后发布；生成增量先更新内存，
 /// 每两秒保存一次检查点并在终态落盘，失败明确报告。
@@ -83,6 +129,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     if (conversation.id != id) throw ArgumentError('会话 ID 与状态 ID 不一致');
     if (conversation.name.trim().isEmpty) throw ArgumentError('会话名称不能为空');
     await _checkCharacters(conversation.characterIds);
+    for (final bookId in conversation.lorebookIds) {
+      await _checkLorebookActivation(bookId);
+    }
     await _publish(repository, conversation);
   });
 
@@ -141,6 +190,30 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     );
   });
 
+  Future<void> _checkLorebookActivation(String bookId) async {
+    final books = await ref.read(lorebooksProvider.future);
+    if (!books.items.any((book) => book.id == bookId)) {
+      throw const FormatException('世界书已删除或无法读取');
+    }
+    await ref.read(charactersProvider.future);
+    if (ref.read(characterBoundLorebookIdsProvider).contains(bookId)) {
+      throw const FormatException('绑定角色或助手的世界书不能手动激活');
+    }
+  }
+
+  Future<void> activateLorebook(String bookId) => _serial((repository) async {
+    final current = await _current();
+    await _checkLorebookActivation(bookId);
+    if (current.lorebookIds.contains(bookId)) return;
+    await _publish(
+      repository,
+      current.copyWith(
+        lorebookIds: [...current.lorebookIds, bookId],
+        updatedAt: DateTime.now(),
+      ),
+    );
+  });
+
   /// 仅保存用户消息；普通聊天返回自动回复目标，群聊目标为 null。
   Future<({Message message, String? replyCharacterId})> send(
     String content, {
@@ -168,22 +241,12 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<void> sendAndReply(
     String content, {
     List<ImageDraft> images = const [],
-    List<String> lorebookIds = const [],
     String? approvedImageModelKey,
   }) async {
-    final pendingLorebookIds = List<String>.of(lorebookIds);
     final link = ref.keepAlive();
     try {
       await _serial((repository) async {
         final current = await _current();
-        if (pendingLorebookIds.isNotEmpty) {
-          final books = await ref.read(lorebooksProvider.future);
-          for (final bookId in pendingLorebookIds) {
-            if (!books.items.any((book) => book.id == bookId)) {
-              throw const FormatException('所选世界书已删除或无法读取，请移除对应标签后重试');
-            }
-          }
-        }
         if (images.length > AttachmentRepository.maxImagesPerMessage) {
           throw const FormatException('每条消息最多选择 8 张图片');
         }
@@ -210,9 +273,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         }
         await _add(
           repository,
-          current.copyWith(
-            lorebookIds: {...current.lorebookIds, ...pendingLorebookIds},
-          ),
+          current,
           const UserSender(),
           content,
           attachmentIds: ids,
@@ -251,28 +312,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     final operation = _serial((repository) async {
       final original = await _current();
       if (original is! DirectConversation) throw StateError('群聊生成尚未接入');
-      final characterRepository = await ref.read(
-        characterRepositoryProvider.future,
-      );
-      final character = await characterRepository.get(original.characterId);
-      if (character == null)
-        throw StateError('回复角色不存在: ${original.characterId}');
-      final requestTime = DateTime.now();
-      final preset = await ref
-          .read(presetsProvider.notifier)
-          .resolve(character.kind);
-      final settings = await ref.read(settingsProvider.future);
-      final lorebooks = await ref.read(lorebooksProvider.future);
-      final context = await buildLorebookChatContext(
-        conversation: original,
-        characters: {character.id: character},
+      final context = await _buildReplyContext(
+        ref,
+        original,
         regenerateMessageId: regenerateMessageId,
-        preset: preset,
-        now: requestTime,
-        imageForId: ChatImages.reference,
-        globalLorebookIds: settings.globalLorebookIds,
-        lorebooks: lorebooks,
-        evaluate: ref.read(lorebookEvaluatorProvider),
       );
       final messages = context.messages;
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');

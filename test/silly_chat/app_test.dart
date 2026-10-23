@@ -69,7 +69,7 @@ void main() {
   }
 
   Future<void> openCharacters(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('打开侧边栏'));
+    await tester.tap(find.byTooltip('打开导航菜单'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('open-characters')));
     await tester.pumpAndSettle();

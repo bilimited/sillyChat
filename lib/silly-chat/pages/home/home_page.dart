@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../models/character.dart';
 import '../../widgets/app_sidebar.dart';
 import '../../widgets/conversation_history.dart';
-import '../character/character_editor_page.dart';
 import '../character/character_list_page.dart';
 import '../chat/chat_page.dart';
 import '../settings/settings_page.dart';
@@ -39,16 +37,6 @@ class _HomePageState extends State<HomePage> {
     );
     if (mounted && selected != null) _select(characterId: selected);
   }
-
-  void _editCharacter(Character character) => Navigator.of(
-    context,
-  ).push<Character>(
-    MaterialPageRoute(
-      builder:
-          (_) =>
-              CharacterEditorPage(kind: character.kind, character: character),
-    ),
-  );
 
   void _openSettings() {
     _scaffoldKey.currentState?.closeDrawer();
@@ -89,8 +77,6 @@ class _HomePageState extends State<HomePage> {
       conversationId: _conversationId,
       onOpenNavigation: () => _scaffoldKey.currentState?.openDrawer(),
       onChooseCharacter: _openCharacters,
-      onEditCharacter: _editCharacter,
-      onOpenSettings: _openSettings,
       onConversationCreated: (id) => setState(() => _conversationId = id),
     ),
   );
