@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../models/character.dart';
 import '../../models/preset.dart';
+import '../../models/conversation.dart';
+import '../../notifiers/chat_notifier.dart';
 import '../../notifiers/chat_context.dart';
 import '../../notifiers/preset_notifier.dart';
 import 'preset_preview_dialog.dart';
@@ -15,7 +16,7 @@ class PresetEditorPage extends ConsumerStatefulWidget {
     this.characterId,
     this.conversationId,
   });
-  final CharacterKind kind;
+  final PresetKind kind;
   final String? characterId;
   final String? conversationId;
 
@@ -160,13 +161,18 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
   void _preview() {
     try {
       final preset = _draft();
+      final id = widget.conversationId;
+      final current =
+          id == null ? null : ref.read(chatProvider(id)).asData?.value;
+      final matchingMode =
+          (widget.kind == PresetKind.group) == (current is GroupConversation);
       showDialog<void>(
         context: context,
         builder:
             (_) => PresetPreviewDialog(
               preset: preset,
               characterId: widget.characterId,
-              conversationId: widget.conversationId,
+              conversationId: matchingMode ? id : null,
             ),
       );
     } catch (error) {

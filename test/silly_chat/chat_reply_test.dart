@@ -14,6 +14,7 @@ import 'package:flutter_example/silly-chat/storage/credential_store.dart';
 import 'settings_test_support.dart';
 import 'package:flutter_example/silly-chat/models/preset.dart';
 import 'package:flutter_example/silly-chat/models/lorebook.dart';
+import 'package:flutter_example/silly-chat/models/lorebook_evaluation.dart';
 import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/preset_notifier.dart';
@@ -26,6 +27,7 @@ import 'package:flutter_example/silly-chat/models/conversation.dart';
 import 'package:flutter_example/silly-chat/models/message.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_connection.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_context.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_reply_state.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
@@ -146,6 +148,205 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  Future<ChatNotifier> groupChat() async {
+    await container
+        .read(charactersProvider.notifier)
+        .save(RoleplayCharacter(id: 'group-role', name: '乙', prompt: '乙的设定'));
+    final group = await container
+        .read(chatGroupsProvider.notifier)
+        .create(
+          '小组',
+          memberCharacterIds: [character.id, 'group-role'],
+          prompt: '在山间旅行',
+        );
+    chatSubscription.close();
+    id =
+        (await container
+            .read(conversationsProvider.notifier)
+            .createGroup('旅行', groupId: group.id)).id;
+    chatSubscription = container.listen(chatProvider(id), (_, __) {});
+    container.listen(chatReplyProvider(id), (_, __) {});
+    await container.read(chatProvider(id).future);
+    return container.read(chatProvider(id).notifier);
+  }
+
+  test(
+    'group images and edits save without a model or automatic reply',
+    () async {
+      final chat = await groupChat();
+      await container
+          .read(settingsProvider.notifier)
+          .setModel(ModelPurpose.chat, null);
+      final image = await testImage();
+      final sent = await chat.send('合照', images: [image]);
+      expect(sent.replyCharacterId, isNull);
+      expect(adapter.requests, isEmpty);
+      expect(container.read(chatReplyProvider(id)).running, isFalse);
+      final edited = await chat.editMessage(sent.message.id, '山间合照');
+      final saved = (await repository.get(id))!;
+      expect(saved.targetCharacterId, isNull);
+      expect(saved.history.nodes, contains(sent.message.id));
+      expect(edited.parentId, sent.message.parentId);
+      expect(edited.attachmentIds, [image.attachment.id]);
+      await (await container.read(
+        attachmentRepositoryProvider.future,
+      )).file(AttachmentPurpose.messages, image.attachment.id);
+      expect(adapter.requests, isEmpty);
+      repository.failSave = true;
+      await expectLater(chat.send('未保存'), throwsA(isA<FileSystemException>()));
+      expect((await repository.get(id))!.messages.single.id, edited.id);
+    },
+  );
+
+  test(
+    'group uses its own preset, explicit speakers and branch-derived inspection target',
+    () async {
+      final chat = await groupChat();
+      final presets = container.read(presetsProvider.notifier);
+      await presets.save(
+        Preset.builtIn(PresetKind.assistant).copyWith(
+          entries: const [
+            TextPromptEntry(id: 'single', name: '单聊', content: '仅用于单聊'),
+          ],
+        ),
+      );
+      await chat.generateReply(replyCharacterId: character.id);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final first = (await repository.get(id))!.messages.single;
+      expect((first.sender as CharacterSender).characterId, character.id);
+      final firstRequest =
+          (adapter.requests.single.data as Map)['messages'] as List;
+      expect(firstRequest.first['content'], contains('在山间旅行'));
+      expect(firstRequest.map((m) => m['content']), isNot(contains('仅用于单聊')));
+      await chat.generateReply(replyCharacterId: 'group-role');
+      var saved = (await repository.get(id))!;
+      expect(saved.targetCharacterId, 'group-role');
+      final secondRequest =
+          (adapter.requests.last.data as Map)['messages'] as List;
+      expect(
+        secondRequest.singleWhere(
+          (m) => (m['content'] as String).startsWith('[助手]\n'),
+        )['role'],
+        'user',
+      );
+      final sent = await chat.send('继续');
+      saved = (await repository.get(id))!;
+      expect(saved.targetCharacterId, 'group-role');
+      final inspectionProvider = chatContextInspectionProvider(saved);
+      final inspectionSubscription = container.listen(
+        inspectionProvider,
+        (_, __) {},
+      );
+      addTearDown(inspectionSubscription.close);
+      final inspection = await container.read(inspectionProvider.future);
+      expect(inspection.messages.any((m) => m.text.contains('你是 乙')), isTrue);
+      expect(
+        inspection.messages
+            .singleWhere((m) => m.role == ChatRole.assistant)
+            .text,
+        '自动回复',
+      );
+      final count = adapter.requests.length;
+      await chat.generateReply(regenerateMessageId: sent.message.id);
+      expect(adapter.requests, hasLength(count));
+      expect(container.read(chatReplyProvider(id)).error, contains('最新一条角色'));
+      await chat.generateReply();
+      expect(adapter.requests, hasLength(count));
+      expect(container.read(chatReplyProvider(id)).error, contains('指定群成员'));
+      await chat.moveTo(first.id);
+      expect((await repository.get(id))!.targetCharacterId, character.id);
+      final restarted = Conversation.fromJson(
+        (await repository.get(id))!.toJson(),
+      );
+      expect(restarted.targetCharacterId, character.id);
+    },
+  );
+
+  test(
+    'group retry and edit keep same-sender siblings and preserve old branches',
+    () async {
+      final chat = await groupChat();
+      final user = (await chat.send('出发')).message;
+      await chat.generateReply(replyCharacterId: 'group-role');
+      final original = (await repository.get(id))!.messages.last;
+      await chat.generateReply(regenerateMessageId: original.id);
+      var saved = (await repository.get(id))!;
+      final retry = saved.messages.last;
+      expect(retry.id, isNot(original.id));
+      expect(retry.parentId, user.id);
+      expect((retry.sender as CharacterSender).characterId, 'group-role');
+      expect(saved.history.nodes, contains(original.id));
+      final requests = adapter.requests.length;
+      final edited = await chat.editMessage(retry.id, '手动修改');
+      saved = (await repository.get(id))!;
+      expect(edited.parentId, user.id);
+      expect((edited.sender as CharacterSender).characterId, 'group-role');
+      expect(
+        saved.history.nodes.keys,
+        containsAll([original.id, retry.id, edited.id]),
+      );
+      expect(adapter.requests, hasLength(requests));
+      await chat.generateReply(replyCharacterId: 'outsider');
+      expect(adapter.requests, hasLength(requests));
+      expect(container.read(chatReplyProvider(id)).error, contains('不是会话成员'));
+    },
+  );
+
+  test(
+    'group worldbooks and usage inspection follow the previous speaker after user input',
+    () async {
+      final chat = await groupChat();
+      final books = container.read(lorebooksProvider.notifier);
+      final book = Lorebook(
+        id: 'group-book',
+        name: '乙的世界书',
+        entries: [
+          LorebookEntry(
+            id: 'entry',
+            name: '背景',
+            content: '乙的独有背景',
+            position: SlotPosition('before_character'),
+          ),
+        ],
+      );
+      await books.save(book);
+      final characters = container.read(charactersProvider.notifier);
+      final role = (await container.read(
+        charactersProvider.future,
+      )).items.firstWhere((c) => c.id == 'group-role');
+      await characters.save(role.copyWith(lorebookIds: [book.id]));
+      adapter = FakeAdapter(
+        (_) => sseBody(
+          sse(
+                deepChunk(
+                  text: '回复',
+                  finish: 'stop',
+                  usage: {'prompt_tokens': 123},
+                ),
+              ) +
+              'data: [DONE]\n\n',
+        ),
+      );
+      await chat.generateReply(replyCharacterId: 'group-role');
+      await chat.send('下一步');
+      final saved = (await repository.get(id))!;
+      final inspectionProvider = chatContextInspectionProvider(saved);
+      final inspectionSubscription = container.listen(
+        inspectionProvider,
+        (_, __) {},
+      );
+      addTearDown(inspectionSubscription.close);
+      final inspection = await container.read(inspectionProvider.future);
+      expect(
+        inspection.lorebookSources[book.id],
+        contains(LorebookActivationSource.character),
+      );
+      expect(inspection.messages.any((m) => m.text == '乙的独有背景'), isTrue);
+      expect(saved.history.contextUsage!.inputTokens, 123);
+      await expectLater(chat.deactivateLorebook(book.id), throwsStateError);
+    },
+  );
+
   test(
     'a reply freezes the sending identity and later inspection and regeneration use the new selection',
     () async {
@@ -165,7 +366,7 @@ void main() {
           .read(presetsProvider.notifier)
           .save(
             Preset(
-              id: Preset.builtIn(CharacterKind.assistant).id,
+              id: Preset.builtIn(PresetKind.assistant).id,
               name: '助手预设',
               entries: const [
                 TextPromptEntry(
@@ -437,7 +638,7 @@ void main() {
       await container
           .read(presetsProvider.notifier)
           .save(
-            Preset.builtIn(character.kind).copyWith(
+            Preset.builtIn(PresetKind.forCharacter(character.kind)).copyWith(
               entries: [
                 const TextPromptEntry(
                   id: 'role',
@@ -743,6 +944,82 @@ void main() {
         [image.attachment.id],
       );
       expect(edited.attachmentIds, isEmpty);
+    },
+  );
+
+  test(
+    'workspace images persist relative references, hydrate after reload and never copy attachments',
+    () async {
+      final workspace = await container.read(
+        workspaceRepositoryProvider.future,
+      );
+      await workspace.createDirectory('插图');
+      await workspace.upload('插图/封面.png', testPng);
+      final checker = container.read(chatImagesProvider);
+      final reference = ImageReference.workspace('插图/封面.png');
+      final draft = await checker.read(reference);
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.sendAndReply('看看封面', images: [draft]);
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final saved = (await repository.get(id))!;
+      final message = saved.messages.first;
+      expect(message.attachmentIds, [reference]);
+      expect(
+        message.toJson()['parts'],
+        contains(equals({'type': 'workspace_image', 'path': '插图/封面.png'})),
+      );
+      expect(message.toJson().toString(), isNot(contains(directory.path)));
+      expect(
+        await Directory('${directory.path}/attachments/messages').exists(),
+        isFalse,
+      );
+      final context = [
+        ChatMessage(
+          role: ChatRole.user,
+          parts: [ChatImages.reference(message.attachmentIds.single)],
+        ),
+      ];
+      final hydrated = await checker.hydrate(context);
+      expect(
+        (hydrated.single.parts.single as ImagePart).url,
+        startsWith('data:image/png;base64,'),
+      );
+      final edited = await chat.editMessage(message.id, '修改说明');
+      await until(() => !container.read(chatReplyProvider(id)).running);
+      expect(edited.attachmentIds, [reference]);
+      expect(
+        await Directory('${directory.path}/attachments/messages').exists(),
+        isFalse,
+      );
+      await workspace.delete('插图/封面.png');
+      await expectLater(
+        checker.hydrate(context),
+        throwsA(isA<FormatException>()),
+      );
+      final count = adapter.requests.length;
+      await expectLater(
+        chat.sendAndReply('继续'),
+        throwsA(isA<FormatException>()),
+      );
+      expect(adapter.requests, hasLength(count));
+      expect(
+        (await repository.get(id))!.messages.last.sender,
+        isA<CharacterSender>(),
+      );
+      expect(
+        () => ImageReference.workspace('../outside.png'),
+        throwsFormatException,
+      );
+      expect(
+        () => Message.fromJson({
+          ...message.toJson(),
+          'parts': [
+            {'type': 'workspace_image', 'path': 'C:/outside.png'},
+          ],
+        }),
+        throwsFormatException,
+      );
     },
   );
 
@@ -1193,7 +1470,7 @@ void main() {
     'writable builtin is expanded once and stays fixed while a stream is running',
     () async {
       final presets = container.read(presetsProvider.notifier);
-      final preset = await presets.resolve(CharacterKind.assistant);
+      final preset = await presets.resolve(PresetKind.assistant);
       await presets.save(
         preset.copyWith(
           entries: const [
@@ -1234,7 +1511,7 @@ void main() {
       ]);
       expect(container.read(chatReplyProvider(id)).error, isNull);
       expect(
-        (await presets.resolve(CharacterKind.assistant)).entries.single.id,
+        (await presets.resolve(PresetKind.assistant)).entries.single.id,
         'changed',
       );
     },

@@ -25,6 +25,18 @@ class ConversationIndexException implements Exception {
   String toString() => '会话已保存，但摘要索引更新失败：$cause';
 }
 
+class ConversationIssueDetails {
+  const ConversationIssueDetails({
+    this.createdAt,
+    this.updatedAt,
+    this.fileModifiedAt,
+  });
+
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final DateTime? fileModifiedAt;
+}
+
 class ConversationRepository extends EntityRepository<Conversation> {
   ConversationRepository(JsonFileStore store, {required this.cacheStore})
     : super(store, 'conversations');
@@ -34,13 +46,27 @@ class ConversationRepository extends EntityRepository<Conversation> {
   ConversationCatalog? _catalog;
   Map<String, String> _fingerprints = {};
 
+  Future<ConversationIssueDetails> inspectIssue(String id) async {
+    final details = await store.inspect(collection, id);
+    DateTime? date(String key) {
+      final value = details.data?[key];
+      return value is String ? DateTime.tryParse(value)?.toUtc() : null;
+    }
+
+    return ConversationIssueDetails(
+      createdAt: date('createdAt'),
+      updatedAt: date('updatedAt'),
+      fileModifiedAt: details.modifiedAt,
+    );
+  }
+
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
   @override
-  Set<int> get supportedVersions => const {6, 7, 8, 9};
+  Set<int> get supportedVersions => const {6, 7, 8, 9, 10};
   @override
   Conversation decode(Map<String, dynamic> json) {
-    if (json['schemaVersion'] != 9 && json['mode'] == 'group') {
+    if ((json['schemaVersion'] as int) < 9 && json['mode'] == 'group') {
       throw const FormatException('旧版群聊会话没有独立群聊引用，需要明确转换，原文件已保留');
     }
     if (json['schemaVersion'] == 6 || json['schemaVersion'] == 7) {

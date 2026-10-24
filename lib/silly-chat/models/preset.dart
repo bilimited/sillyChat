@@ -1,6 +1,23 @@
 import 'character.dart';
 import 'named_entity.dart';
 
+enum PresetKind {
+  assistant,
+  roleplay,
+  group;
+
+  static PresetKind forCharacter(CharacterKind kind) => switch (kind) {
+    CharacterKind.assistant => assistant,
+    CharacterKind.roleplay => roleplay,
+  };
+
+  String get label => switch (this) {
+    assistant => '助手预设',
+    roleplay => '完整角色预设',
+    group => '群聊预设',
+  };
+}
+
 enum PromptRole { system, user, assistant }
 
 sealed class PromptEntry {
@@ -167,15 +184,21 @@ class Preset extends NamedEntity {
       id: json['id'] as String,
       name: json['name'] as String,
       entries: builtIn(
-        CharacterKind.assistant,
+        PresetKind.assistant,
       ).entries.where((e) => e.id != 'user_character'),
     );
   }
 
-  static Preset builtIn(CharacterKind kind) => Preset(
+  static Preset builtIn(PresetKind kind) => Preset(
     id: 'builtin_${kind.name}',
-    name: kind == CharacterKind.assistant ? '内置助手预设' : '内置完整角色预设',
+    name: '内置${kind.label}',
     entries: [
+      if (kind == PresetKind.group)
+        const TextPromptEntry(
+          id: 'group',
+          name: '群聊背景',
+          content: '这是群聊：{{group}}。\n\n{{group_prompt}}\n\n群成员：\n{{members}}',
+        ),
       const LorebookSlotPromptEntry(
         id: 'lore_before_character',
         name: '世界书·角色前',
@@ -185,7 +208,7 @@ class Preset extends NamedEntity {
         id: 'character',
         name: '角色定义',
         content:
-            kind == CharacterKind.assistant
+            kind == PresetKind.assistant
                 ? '{{prompt}}'
                 : '你是 {{char}}。\n\n{{brief}}\n\n{{prompt}}',
       ),
@@ -194,7 +217,7 @@ class Preset extends NamedEntity {
         name: '世界书·角色后',
         slotKey: 'after_character',
       ),
-      if (kind == CharacterKind.roleplay)
+      if (kind != PresetKind.assistant)
         const TextPromptEntry(
           id: 'relations',
           name: '人物关系',
@@ -206,6 +229,12 @@ class Preset extends NamedEntity {
         content: '用户名称：{{user}}\n用户简介：{{user_brief}}',
       ),
       const HistoryPromptEntry(id: 'history', name: '聊天历史'),
+      if (kind == PresetKind.group)
+        const TextPromptEntry(
+          id: 'group_reply',
+          name: '本次发言',
+          content: '接下来只以 {{char}} 的身份发言，不代替其他成员回复。只输出本次发言正文，不重复姓名或发言标记。',
+        ),
     ],
   );
 

@@ -224,7 +224,7 @@ void main() {
         buildChatContext(
           conversation: conversation,
           characters: {'role': character},
-          preset: Preset.builtIn(character.kind).copyWith(entries: const []),
+          preset: Preset.builtIn(PresetKind.forCharacter(character.kind)).copyWith(entries: const []),
         ).isEmpty,
         isTrue,
       );

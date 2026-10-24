@@ -1,4 +1,5 @@
 import 'message_part.dart';
+import 'attachment.dart';
 export 'message_part.dart';
 
 /// 业务身份，不包含模型请求中的 ChatRole 或界面样式。
@@ -97,11 +98,11 @@ final class Message {
     if (parentId != null && parentId!.trim().isEmpty) {
       throw const FormatException('父消息 ID 不能为空');
     }
-    if (this.attachmentIds.toSet().length != this.attachmentIds.length ||
-        this.attachmentIds.any(
-          (id) => !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id),
-        )) {
+    if (this.attachmentIds.toSet().length != this.attachmentIds.length) {
       throw const FormatException('图片附件 ID 必须合法且唯一');
+    }
+    for (final reference in this.attachmentIds) {
+      ImageReference.validate(reference);
     }
     final rounds = this.parts.whereType<MessageToolRoundPart>();
     if (sender is UserSender &&

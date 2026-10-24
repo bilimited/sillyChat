@@ -9,6 +9,7 @@ import '../../models/workspace_file.dart';
 import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
+import '../../widgets/workspace_image.dart';
 
 class WorkspaceEditorPage extends ConsumerStatefulWidget {
   const WorkspaceEditorPage({super.key, required this.path});
@@ -31,6 +32,7 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
   bool _allowPop = false;
   late final Timer _timer;
   bool get _dirty => _document != null && _controller.text != _document!.text;
+  bool get _image => isWorkspaceImagePath(widget.path);
   bool get _markdown =>
       RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(widget.path);
 
@@ -40,7 +42,7 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_changed);
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _checkChanges());
-    Future.microtask(_load);
+    if (!_image) Future.microtask(_load);
   }
 
   void _changed() {
@@ -174,6 +176,10 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
   }
 
   Future<void> _reload() async {
+    if (_image) {
+      ref.invalidate(workspaceFileProvider(widget.path));
+      return;
+    }
     if (await _confirmDiscard() && mounted) await _load();
   }
 
@@ -242,11 +248,12 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
                 onPressed: _busy ? null : _download,
                 icon: const Icon(Icons.download_outlined),
               ),
-              IconButton(
-                tooltip: '保存',
-                onPressed: _busy || !_dirty ? null : _save,
-                icon: const Icon(Icons.save_outlined),
-              ),
+              if (!_image)
+                IconButton(
+                  tooltip: '保存',
+                  onPressed: _busy || !_dirty ? null : _save,
+                  icon: const Icon(Icons.save_outlined),
+                ),
             ],
           ),
           body: SafeArea(
@@ -279,7 +286,18 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
                   ),
                 Expanded(
                   child:
-                      _document == null
+                      _image
+                          ? Center(
+                            child: InteractiveViewer(
+                              minScale: .5,
+                              maxScale: 5,
+                              child: WorkspaceImage(
+                                key: const ValueKey('workspace-image-preview'),
+                                path: widget.path,
+                              ),
+                            ),
+                          )
+                          : _document == null
                           ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(24),

@@ -27,13 +27,17 @@ class ChatContextResult {
 }
 
 const promptVariables = <String, String>{
-  'char': '回复角色名称',
+  'char': '回复角色名称（群聊同名时使用短别名）',
+  'char_id': '回复角色 ID',
   'prompt': '角色提示词',
   'brief': '完整角色简介（助手为空）',
   'relations': '指向会话内其他成员的关系描述',
   'user': '当前用户角色名称',
   'user_brief': '当前用户角色简介',
   'time': '请求开始时的本地时间',
+  'group': '群聊名称（单聊为空）',
+  'group_prompt': '群聊背景与规则（单聊为空）',
+  'members': '群成员名称与简短介绍（介绍为空时使用完整提示词，同名时使用短别名，单聊为空）',
 };
 
 /// 只扫描模板一次；插入值和转义后的字面量不再求值。
@@ -81,7 +85,8 @@ selectChatHistory({
   }
   targetId ??= switch (conversation) {
     DirectConversation(:final characterId) => characterId,
-    GroupConversation() => throw ArgumentError('群聊必须指定回复成员'),
+    GroupConversation() =>
+      conversation.targetCharacterId ?? (throw StateError('尚无回复角色，请先指定群成员发言')),
   };
   final memberIds = switch (conversation) {
     DirectConversation(:final characterId) => [characterId],
@@ -160,39 +165,89 @@ ChatContextResult buildChatContextResult({
   if (userCharacter != null && !userCharacter.isUser) {
     throw ArgumentError('当前用户身份必须是用户角色');
   }
-  String nameOf(MessageSender sender) => switch (sender) {
+  String keyOf(MessageSender sender) => switch (sender) {
+    UserSender(:final userId) => 'user:$userId',
+    CharacterSender(:final characterId) => 'character:$characterId',
+  };
+  String rawNameOf(MessageSender sender) => switch (sender) {
     UserSender(:final userId) =>
       userId == UserSender.selfId
           ? '我'
+          : userId == userCharacter?.id
+          ? userCharacter!.name
           : characters[userId]?.isUser == true
           ? characters[userId]!.name
-          : '用户角色已删除 $userId',
+          : '用户角色已删除',
     CharacterSender(:final characterId) =>
-      characters[characterId]?.name ?? '角色已删除 $characterId',
+      characters[characterId]?.name ?? '角色已删除',
   };
+  final userSender =
+      userCharacter == null ? const UserSender() : UserSender(userCharacter.id);
+  final groupNames = <String, String>{};
+  if (isGroup) {
+    final names = <String, String>{};
+    void add(MessageSender sender) =>
+        names.putIfAbsent(keyOf(sender), () => rawNameOf(sender));
+    for (final id in selected.memberIds) {
+      add(CharacterSender(id));
+    }
+    add(userSender);
+    // 使用整条当前路径分配名称，重生成截断和切换回复角色不会改变别名。
+    for (final message in conversation.messages) {
+      add(message.sender);
+    }
+    final counts = <String, int>{};
+    for (final name in names.values) {
+      counts.update(name, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final used = names.values.toSet();
+    final next = <String, int>{};
+    for (final entry in names.entries) {
+      var name = entry.value;
+      if (counts[name]! > 1) {
+        var index = next[name] ?? 1;
+        while (!used.add('$name·$index')) {
+          index++;
+        }
+        next[name] = index + 1;
+        name = '$name·$index';
+      }
+      groupNames[entry.key] = name;
+    }
+  }
+  String nameOf(MessageSender sender) =>
+      groupNames[keyOf(sender)] ?? rawNameOf(sender);
+  String memberText(String id) {
+    final character = characters[id];
+    final name = nameOf(CharacterSender(id));
+    final description =
+        character is RoleplayCharacter && character.brief.trim().isNotEmpty
+            ? character.brief.trim()
+            : character?.prompt.trim() ?? '';
+    return description.isEmpty ? name : '$name：$description';
+  }
+
+  bool isTarget(MessageSender sender) =>
+      sender is CharacterSender && sender.characterId == targetId;
   // 外层长度仍为业务消息数，深度插入永远发生在整条回复之外。
   final historyMessages = [
     for (final message in history)
       expandMessageContent(
         message,
-        assistant:
-            message.sender is CharacterSender &&
-            (message.sender as CharacterSender).characterId == targetId,
+        assistant: isTarget(message.sender),
         replayTools: target is AssistantCharacter,
         imageForId: imageForId,
         prefix:
-            isGroup
-                ? '[${nameOf(message.sender)} | ${switch (message.sender) {
-                  UserSender(:final userId) => userId,
-                  CharacterSender(:final characterId) => characterId,
-                }}]\n'
+            isGroup && !isTarget(message.sender)
+                ? '[${nameOf(message.sender)}]\n'
                 : '',
       ),
   ];
   final time = (now ?? DateTime.now()).toLocal();
   String two(int value) => value.toString().padLeft(2, '0');
   final variables = <String, String>{
-    'char': target.name,
+    'char': isGroup ? nameOf(CharacterSender(targetId)) : target.name,
+    'char_id': target.id,
     'prompt': target.prompt,
     'brief': target is RoleplayCharacter ? target.brief : '',
     'relations':
@@ -202,25 +257,31 @@ ChatContextResult buildChatContextResult({
                 if (relation.targetCharacterId != targetId &&
                     selected.memberIds.contains(relation.targetCharacterId) &&
                     characters.containsKey(relation.targetCharacterId))
-                  '${characters[relation.targetCharacterId]!.name}（${relation.targetCharacterId}）：${relation.description}',
+                  isGroup
+                      ? '${nameOf(CharacterSender(relation.targetCharacterId))}：${relation.description}'
+                      : '${characters[relation.targetCharacterId]!.name}（${relation.targetCharacterId}）：${relation.description}',
             ].join('\n')
             : '',
-    'user': userCharacter?.name ?? '我',
+    'user': isGroup ? nameOf(userSender) : userCharacter?.name ?? '我',
     'user_brief': userCharacter?.brief ?? '',
     'time':
         '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}:${two(time.second)}',
+    'group': isGroup ? group!.name : '',
+    'group_prompt': isGroup ? group!.prompt : '',
+    'members':
+        isGroup
+            ? [for (final id in selected.memberIds) memberText(id)].join('\n')
+            : '',
   };
-  final messages = <api.ChatMessage>[
-    if (isGroup)
-      api.ChatMessage.text(
-        api.ChatRole.system,
-        [
-          '这是群聊。只以 ${target.name}（角色 ID：${target.id}）的身份发言，不代替其他成员回复。',
-          if (group!.prompt.trim().isNotEmpty) group.prompt,
-        ].join('\n\n'),
-      ),
-  ];
-  final prompts = (preset ?? Preset.builtIn(target.kind)).entries;
+  final messages = <api.ChatMessage>[];
+  final prompts =
+      (preset ??
+              Preset.builtIn(
+                isGroup
+                    ? PresetKind.group
+                    : PresetKind.forCharacter(target.kind),
+              ))
+          .entries;
   final slots = <String, List<api.ChatMessage>>{};
   final depths = <int, List<api.ChatMessage>>{};
   final diagnostics = <LorebookDiagnostic>[];

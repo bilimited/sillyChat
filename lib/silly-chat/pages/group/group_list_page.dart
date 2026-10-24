@@ -5,7 +5,10 @@ import '../../models/character.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../notifiers/chat_group_notifier.dart';
+import '../../notifiers/conversation_notifier.dart';
 import 'group_editor_page.dart';
+
+typedef GroupChatSelection = ({String? groupId, String? conversationId});
 
 class GroupListPage extends ConsumerWidget {
   const GroupListPage({super.key});
@@ -20,6 +23,15 @@ class GroupListPage extends ConsumerWidget {
     void edit([ChatGroup? group]) => Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (_) => GroupEditorPage(group: group)));
+    Future<void> chat(ChatGroup group) async {
+      final selected = await showModalBottomSheet<GroupChatSelection>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => _GroupSessions(group: group),
+      );
+      if (selected != null && context.mounted) Navigator.pop(context, selected);
+    }
+
     Future<void> reload() async {
       try {
         await ref.read(chatGroupsProvider.notifier).reload();
@@ -97,8 +109,15 @@ class GroupListPage extends ConsumerWidget {
                                                 maxLines: 3,
                                                 overflow: TextOverflow.ellipsis,
                                               ),
-                                              trailing: const Icon(
-                                                Icons.chevron_right,
+                                              trailing: IconButton(
+                                                key: ValueKey(
+                                                  'open-group-chat-${group.id}',
+                                                ),
+                                                tooltip: '群聊会话',
+                                                icon: const Icon(
+                                                  Icons.chat_bubble_outline,
+                                                ),
+                                                onPressed: () => chat(group),
                                               ),
                                               onTap: () => edit(group),
                                             ),
@@ -114,6 +133,83 @@ class GroupListPage extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _GroupSessions extends ConsumerWidget {
+  const _GroupSessions({required this.group});
+  final ChatGroup group;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SafeArea(
+    child: SizedBox(
+      height: MediaQuery.sizeOf(context).height * .7,
+      child: Column(
+        children: [
+          ListTile(
+            title: Text(group.name),
+            trailing: FilledButton.icon(
+              key: const ValueKey('new-group-conversation'),
+              onPressed:
+                  () => Navigator.pop<GroupChatSelection>(context, (
+                    groupId: group.id,
+                    conversationId: null,
+                  )),
+              icon: const Icon(Icons.add),
+              label: const Text('新会话'),
+            ),
+          ),
+          Expanded(
+            child: ref
+                .watch(groupConversationsProvider(group.id))
+                .when(
+                  loading:
+                      () => const Center(child: CircularProgressIndicator()),
+                  error:
+                      (_, __) => Center(
+                        child: TextButton(
+                          onPressed:
+                              () =>
+                                  ref
+                                      .read(conversationsProvider.notifier)
+                                      .reload(),
+                          child: const Text('会话加载失败，点击重试'),
+                        ),
+                      ),
+                  data:
+                      (catalog) =>
+                          catalog.items.isEmpty
+                              ? const Center(child: Text('还没有会话，点击右上角开始'))
+                              : ListView(
+                                children: [
+                                  for (final conversation in catalog.items)
+                                    ListTile(
+                                      title: Text(
+                                        conversation.firstUserMessage ??
+                                            conversation.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        conversation.lastMessage ?? '暂无消息',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap:
+                                          () => Navigator.pop<
+                                            GroupChatSelection
+                                          >(context, (
+                                            groupId: null,
+                                            conversationId: conversation.id,
+                                          )),
+                                    ),
+                                ],
+                              ),
+                ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// 横排头像略微重叠；超过四位时保留三位头像和剩余人数。

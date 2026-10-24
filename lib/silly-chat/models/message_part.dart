@@ -1,4 +1,5 @@
 import '../api/chat_message.dart' as api;
+import 'attachment.dart';
 
 /// 所有发送者共用内容块；工具执行权限仍由发送者及实时授权决定。
 sealed class MessagePart {
@@ -9,6 +10,9 @@ sealed class MessagePart {
       switch (json['type']) {
         'text' => MessageTextPart(json['text'] as String),
         'image' => MessageImagePart(json['attachmentId'] as String),
+        'workspace_image' => MessageImagePart(
+          ImageReference.workspace(json['path'] as String),
+        ),
         'reasoning' => MessageReasoningPart(
           api.ChatPart.fromJson(json['part'] as Map<String, dynamic>)
               as api.ReasoningPart,
@@ -34,12 +38,16 @@ final class MessageTextPart extends MessagePart {
 
 final class MessageImagePart extends MessagePart {
   const MessageImagePart(this.attachmentId);
+
+  /// 附件 ID 或 ImageReference.workspace 生成的相对路径引用。
   final String attachmentId;
   @override
-  Map<String, dynamic> toJson() => {
-    'type': 'image',
-    'attachmentId': attachmentId,
-  };
+  Map<String, dynamic> toJson() {
+    final path = ImageReference.workspacePath(attachmentId);
+    return path == null
+        ? {'type': 'image', 'attachmentId': attachmentId}
+        : {'type': 'workspace_image', 'path': path};
+  }
 }
 
 final class MessageReasoningPart extends MessagePart {

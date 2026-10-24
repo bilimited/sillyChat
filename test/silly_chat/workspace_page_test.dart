@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'attachment_test_support.dart';
+import 'package:flutter_example/silly-chat/widgets/workspace_image.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -191,6 +193,47 @@ void main() {
       await tester.tap(find.text('放弃修改'));
       await settleIo(tester, () => find.text('其他来源的新版本').evaluate().isNotEmpty);
       expect(find.textContaining('保存失败'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'grid shows image thumbnails and opens a zoomable preview without text controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.runAsync(() async {
+        await repository.upload('封面.PNG', testPng);
+        await repository.saveText('正文.md', '正文');
+      });
+      await launch(tester);
+      await tester.tap(find.byTooltip('网格显示'));
+      await settleIo(
+        tester,
+        () => container.read(workspaceFileProvider('封面.PNG')).hasValue,
+      );
+      expect(find.byType(SliverGrid), findsOneWidget);
+      expect(find.byType(WorkspaceImage), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('封面.PNG')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('workspace-image-preview')),
+        findsOneWidget,
+      );
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.byKey(const ValueKey('workspace-text-editor')), findsNothing);
+      expect(find.byTooltip('保存'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('列表显示'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SliverGrid), findsNothing);
+      await openFile(tester, '正文.md');
+      expect(find.text('正文'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -5,8 +5,12 @@ import '../api/api.dart' as api;
 import '../models/attachment.dart';
 import '../models/conversation.dart';
 import '../models/message.dart';
+import '../models/preset.dart';
 import '../repositories/attachment_repository.dart';
 import '../repositories/character_repository.dart';
+import '../repositories/chat_group_repository.dart';
+import '../repositories/workspace_repository.dart';
+import 'workspace_notifier.dart';
 import 'chat_connection.dart';
 import 'chat_context.dart';
 import 'preset_notifier.dart';
@@ -21,12 +25,45 @@ class UnknownImageCapability implements Exception {
 /// 校验和读取只针对预设及重生成范围内的当前路径，不读取所有会话。
 final chatImagesProvider = Provider((ref) => ChatImages(ref));
 
+final chatImageProvider = FutureProvider.autoDispose.family<ImageDraft, String>(
+  (ref, reference) {
+    if (ImageReference.workspacePath(reference) != null) {
+      ref.watch(workspaceProvider);
+    }
+    return ref.watch(chatImagesProvider).read(reference);
+  },
+);
+
 class ChatImages {
   ChatImages(this.ref);
   final Ref ref;
   static const _prefix = 'sillychat-attachment:';
 
   static api.ImagePart reference(String id) => api.ImagePart.url('$_prefix$id');
+
+  Future<ImageDraft> read(String reference) async {
+    ImageReference.validate(reference);
+    final path = ImageReference.workspacePath(reference);
+    if (path != null) {
+      try {
+        final file = await (await ref.read(
+          workspaceRepositoryProvider.future,
+        )).readFile(path, maxBytes: Attachment.maxImageBytes);
+        return await AttachmentRepository.prepareImage(
+          file.bytes,
+          name: path.split('/').last,
+          purpose: AttachmentPurpose.messages,
+          workspacePath: path,
+        );
+      } catch (error) {
+        throw FormatException('无法读取创作空间图片「$path」：$error');
+      }
+    }
+    final stored = await (await ref.read(
+      attachmentRepositoryProvider.future,
+    )).read(AttachmentPurpose.messages, reference);
+    return ImageDraft(stored.attachment, stored.bytes);
+  }
 
   static void checkCapability(
     List<api.ChatMessage> messages,
@@ -49,23 +86,43 @@ class ChatImages {
 
   Future<void> check(
     Conversation conversation, {
+    String? replyCharacterId,
     String? regenerateMessageId,
     String? approvedModelKey,
     List<ImageDraft> drafts = const [],
   }) async {
     // 纯文本流程保留现有行为，不因发送前检查提前要求 API 配置。
     if (!conversation.messages.any((m) => m.attachmentIds.isNotEmpty)) return;
-    if (conversation is! DirectConversation) throw StateError('群聊图片生成尚未接入');
-    final character = await (await ref.read(
-      characterRepositoryProvider.future,
-    )).get(conversation.characterId);
-    if (character == null) throw StateError('回复角色不存在');
+    final characters =
+        (await (await ref.read(characterRepositoryProvider.future)).list())
+            .items;
+    final byId = {for (final c in characters) c.id: c};
+    final group =
+        conversation is GroupConversation
+            ? await (await ref.read(
+              chatGroupRepositoryProvider.future,
+            )).get(conversation.groupId)
+            : null;
+    final character =
+        selectChatHistory(
+          conversation: conversation,
+          group: group,
+          characters: byId,
+          replyCharacterId: replyCharacterId,
+          regenerateMessageId: regenerateMessageId,
+        ).target;
     final preset = await ref
         .read(presetsProvider.notifier)
-        .resolve(character.kind);
+        .resolve(
+          conversation is GroupConversation
+              ? PresetKind.group
+              : PresetKind.forCharacter(character.kind),
+        );
     final messages = buildChatContext(
       conversation: conversation,
-      characters: {character.id: character},
+      group: group,
+      characters: byId,
+      replyCharacterId: character.id,
       preset: preset,
       regenerateMessageId: regenerateMessageId,
       imageForId: reference,
@@ -97,13 +154,11 @@ class ChatImages {
         }
         final id = part.url.substring(_prefix.length);
         if (!loaded.containsKey(id)) {
-          final draft = drafts.where((d) => d.attachment.id == id).firstOrNull;
+          final draft = drafts.where((d) => d.reference == id).firstOrNull;
           final stored =
-              draft == null
-                  ? await (await ref.read(
-                    attachmentRepositoryProvider.future,
-                  )).read(AttachmentPurpose.messages, id)
-                  : (attachment: draft.attachment, bytes: draft.bytes);
+              draft == null || draft.workspacePath != null
+                  ? await read(id)
+                  : draft;
           totalBytes += stored.bytes.length;
           if (totalBytes > 32 * 1024 * 1024) {
             throw const FormatException('本次上下文的图片总大小超过 32 MB，请减少图片或调整历史预设');

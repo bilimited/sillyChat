@@ -1,5 +1,32 @@
 import 'dart:typed_data';
 
+import 'workspace_path.dart';
+
+/// 聊天图片统一使用附件 ID 或创作空间相对路径引用。
+abstract final class ImageReference {
+  static const _workspacePrefix = 'workspace:';
+
+  static String workspace(String path) {
+    WorkspacePath.validate(path);
+    if (path == '.') throw const FormatException('图片路径不能是目录');
+    return '$_workspacePrefix$path';
+  }
+
+  static String? workspacePath(String reference) =>
+      reference.startsWith(_workspacePrefix)
+          ? reference.substring(_workspacePrefix.length)
+          : null;
+
+  static void validate(String reference) {
+    final path = workspacePath(reference);
+    if (path != null) {
+      workspace(path);
+    } else if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(reference)) {
+      throw const FormatException('无效图片引用');
+    }
+  }
+}
+
 enum AttachmentPurpose { avatars, backgrounds, messages }
 
 /// 附件文件名由 ID 和实际格式派生，原文件名仅用于展示。
@@ -58,13 +85,24 @@ class Attachment {
 
 /// 尚未提交业务引用的图片，跟随编辑页/输入框草稿释放。
 class ImageDraft {
-  ImageDraft(this.attachment, Uint8List bytes)
+  ImageDraft(this.attachment, Uint8List bytes, {this.workspacePath})
     : bytes = Uint8List.fromList(bytes).asUnmodifiableView() {
     if (bytes.length != attachment.byteLength) {
       throw const FormatException('附件信息与图片大小不匹配');
+    }
+    if (workspacePath != null) {
+      ImageReference.workspace(workspacePath!);
+      if (attachment.purpose != AttachmentPurpose.messages) {
+        throw const FormatException('创作空间引用仅用于聊天图片');
+      }
     }
   }
 
   final Attachment attachment;
   final Uint8List bytes;
+  final String? workspacePath;
+  String get reference =>
+      workspacePath == null
+          ? attachment.id
+          : ImageReference.workspace(workspacePath!);
 }

@@ -8,10 +8,13 @@ import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
+import '../../widgets/workspace_image.dart';
 import 'workspace_editor_page.dart';
 
 class WorkspacePage extends ConsumerStatefulWidget {
-  const WorkspacePage({super.key});
+  const WorkspacePage({super.key, this.selectFile = false});
+
+  final bool selectFile;
 
   @override
   ConsumerState<WorkspacePage> createState() => _WorkspacePageState();
@@ -20,6 +23,7 @@ class WorkspacePage extends ConsumerStatefulWidget {
 class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   String _path = '.';
   bool _busy = false;
+  bool _grid = false;
 
   void _message(String message) {
     if (mounted)
@@ -226,6 +230,131 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     );
   }
 
+  void _selectEntry(WorkspaceEntry entry) {
+    if (entry.isDirectory) {
+      _navigate(entry.path);
+    } else if (widget.selectFile) {
+      Navigator.of(context).pop(entry.path);
+    } else {
+      _open(entry.path);
+    }
+  }
+
+  Widget _entryMenu(WorkspaceEntry entry) => PopupMenuButton<String>(
+    enabled: !_busy,
+    tooltip: '文件操作',
+    onSelected: (value) {
+      switch (value) {
+        case 'rename':
+          _move(entry, rename: true);
+        case 'move':
+          _move(entry, rename: false);
+        case 'download':
+          _download(entry);
+        case 'delete':
+          _delete(entry);
+      }
+    },
+    itemBuilder:
+        (_) => [
+          const PopupMenuItem(value: 'rename', child: Text('重命名')),
+          const PopupMenuItem(value: 'move', child: Text('移动')),
+          if (!entry.isDirectory)
+            const PopupMenuItem(value: 'download', child: Text('下载')),
+          const PopupMenuItem(value: 'delete', child: Text('删除')),
+        ],
+  );
+
+  IconData _entryIcon(WorkspaceEntry entry) =>
+      entry.isDirectory
+          ? Icons.folder_outlined
+          : isWorkspaceImagePath(entry.path)
+          ? Icons.image_outlined
+          : Icons.description_outlined;
+
+  Widget _entryTile(WorkspaceEntry entry) {
+    if (!_grid) {
+      return ListTile(
+        key: ValueKey(entry.path),
+        enabled: !_busy,
+        leading: Icon(_entryIcon(entry)),
+        title: Text(entry.name),
+        subtitle: Text(
+          '${entry.isDirectory ? '文件夹' : formatWorkspaceSize(entry.size)} · ${entry.modified.toLocal().toString().split('.').first}',
+        ),
+        onTap: () => _selectEntry(entry),
+        trailing: widget.selectFile ? null : _entryMenu(entry),
+      );
+    }
+    return Card(
+      key: ValueKey(entry.path),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _busy ? null : () => _selectEntry(entry),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (!entry.isDirectory && isWorkspaceImagePath(entry.path))
+                    WorkspaceImage(path: entry.path, thumbnail: true)
+                  else
+                    Center(child: Icon(_entryIcon(entry), size: 56)),
+                  if (!widget.selectFile)
+                    Positioned(top: 0, right: 0, child: _entryMenu(entry)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(
+                entry.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _listing(WorkspaceListing listing) => CustomScrollView(
+    slivers: [
+      if (listing.issues.isNotEmpty)
+        SliverList.builder(
+          itemCount: listing.issues.length,
+          itemBuilder:
+              (_, index) => ListTile(
+                leading: const Icon(Icons.warning_amber_rounded),
+                title: Text(listing.issues[index]),
+              ),
+        ),
+      SliverPadding(
+        padding: const EdgeInsets.all(12),
+        sliver:
+            _grid
+                ? SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 180,
+                    mainAxisExtent: 172,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: listing.entries.length,
+                  itemBuilder: (_, index) => _entryTile(listing.entries[index]),
+                )
+                : SliverList.builder(
+                  itemCount: listing.entries.length,
+                  itemBuilder: (_, index) => _entryTile(listing.entries[index]),
+                ),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final listing = ref.watch(workspaceDirectoryProvider(_path));
@@ -239,8 +368,15 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('创作空间'),
+          title: Text(widget.selectFile ? '从创作空间选择文件' : '创作空间'),
           actions: [
+            IconButton(
+              tooltip: _grid ? '列表显示' : '网格显示',
+              onPressed: () => setState(() => _grid = !_grid),
+              icon: Icon(
+                _grid ? Icons.view_list_outlined : Icons.grid_view_outlined,
+              ),
+            ),
             IconButton(
               tooltip: '刷新',
               onPressed:
@@ -249,27 +385,28 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                       : () => ref.read(workspaceProvider.notifier).refresh(),
               icon: const Icon(Icons.refresh),
             ),
-            PopupMenuButton<String>(
-              tooltip: '新建或上传',
-              enabled: !_busy,
-              icon: const Icon(Icons.add),
-              onSelected: (value) {
-                switch (value) {
-                  case 'file':
-                    _create(false);
-                  case 'folder':
-                    _create(true);
-                  case 'upload':
-                    _upload();
-                }
-              },
-              itemBuilder:
-                  (_) => const [
-                    PopupMenuItem(value: 'file', child: Text('新建文件')),
-                    PopupMenuItem(value: 'folder', child: Text('新建文件夹')),
-                    PopupMenuItem(value: 'upload', child: Text('上传文件')),
-                  ],
-            ),
+            if (!widget.selectFile)
+              PopupMenuButton<String>(
+                tooltip: '新建或上传',
+                enabled: !_busy,
+                icon: const Icon(Icons.add),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'file':
+                      _create(false);
+                    case 'folder':
+                      _create(true);
+                    case 'upload':
+                      _upload();
+                  }
+                },
+                itemBuilder:
+                    (_) => const [
+                      PopupMenuItem(value: 'file', child: Text('新建文件')),
+                      PopupMenuItem(value: 'folder', child: Text('新建文件夹')),
+                      PopupMenuItem(value: 'upload', child: Text('上传文件')),
+                    ],
+              ),
           ],
         ),
         body: SafeArea(
@@ -329,92 +466,27 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                                           size: 56,
                                         ),
                                         const SizedBox(height: 16),
-                                        const Text('在这里开始创作'),
-                                        const SizedBox(height: 8),
-                                        const Text('新建文本或上传文件，整理小说与设定草稿。'),
-                                        const SizedBox(height: 16),
-                                        FilledButton.tonal(
-                                          onPressed:
-                                              _busy
-                                                  ? null
-                                                  : () => _create(false),
-                                          child: const Text('新建文件'),
+                                        Text(
+                                          widget.selectFile
+                                              ? '此文件夹为空'
+                                              : '在这里开始创作',
                                         ),
+                                        const SizedBox(height: 8),
+                                        if (!widget.selectFile)
+                                          const Text('新建文本或上传文件，整理小说与设定草稿。'),
+                                        const SizedBox(height: 16),
+                                        if (!widget.selectFile)
+                                          FilledButton.tonal(
+                                            onPressed:
+                                                _busy
+                                                    ? null
+                                                    : () => _create(false),
+                                            child: const Text('新建文件'),
+                                          ),
                                       ],
                                     ),
                                   )
-                                  : ListView.builder(
-                                    padding: const EdgeInsets.all(12),
-                                    itemCount:
-                                        value.issues.length +
-                                        value.entries.length,
-                                    itemBuilder: (context, index) {
-                                      if (index < value.issues.length)
-                                        return ListTile(
-                                          leading: const Icon(
-                                            Icons.warning_amber_rounded,
-                                          ),
-                                          title: Text(value.issues[index]),
-                                        );
-                                      final entry =
-                                          value.entries[index -
-                                              value.issues.length];
-                                      return ListTile(
-                                        key: ValueKey(entry.path),
-                                        enabled: !_busy,
-                                        leading: Icon(
-                                          entry.isDirectory
-                                              ? Icons.folder_outlined
-                                              : Icons.description_outlined,
-                                        ),
-                                        title: Text(entry.name),
-                                        subtitle: Text(
-                                          '${entry.isDirectory ? '文件夹' : formatWorkspaceSize(entry.size)} · ${entry.modified.toLocal().toString().split('.').first}',
-                                        ),
-                                        onTap:
-                                            () =>
-                                                entry.isDirectory
-                                                    ? _navigate(entry.path)
-                                                    : _open(entry.path),
-                                        trailing: PopupMenuButton<String>(
-                                          enabled: !_busy,
-                                          tooltip: '文件操作',
-                                          onSelected: (value) {
-                                            switch (value) {
-                                              case 'rename':
-                                                _move(entry, rename: true);
-                                              case 'move':
-                                                _move(entry, rename: false);
-                                              case 'download':
-                                                _download(entry);
-                                              case 'delete':
-                                                _delete(entry);
-                                            }
-                                          },
-                                          itemBuilder:
-                                              (_) => [
-                                                const PopupMenuItem(
-                                                  value: 'rename',
-                                                  child: Text('重命名'),
-                                                ),
-                                                const PopupMenuItem(
-                                                  value: 'move',
-                                                  child: Text('移动'),
-                                                ),
-                                                if (!entry.isDirectory)
-                                                  const PopupMenuItem(
-                                                    value: 'download',
-                                                    child: Text('下载'),
-                                                  ),
-                                                const PopupMenuItem(
-                                                  value: 'delete',
-                                                  child: Text('删除'),
-                                                ),
-                                              ],
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                  : _listing(value),
                     ),
                   ),
                 ],

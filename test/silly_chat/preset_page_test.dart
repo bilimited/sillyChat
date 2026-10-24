@@ -1,13 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/models/preset.dart';
 import 'package:flutter_example/silly-chat/models/lorebook.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/preset_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/settings_notifier.dart';
 import 'package:flutter_example/silly-chat/pages/preset/preset_editor_page.dart';
@@ -94,7 +94,7 @@ void main() {
   ) async {
     await launch(
       tester,
-      const PresetEditorPage(kind: CharacterKind.assistant),
+      const PresetEditorPage(kind: PresetKind.assistant),
       size: const Size(1000, 900),
     );
     await tester.tap(key('add-lorebook-slot'));
@@ -122,7 +122,7 @@ void main() {
           .any((e) => e.slotKey == 'custom'),
     );
     final saved = await tester.runAsync(
-      () => repository.get(CharacterKind.assistant),
+      () => repository.get(PresetKind.assistant),
     );
     expect(
       saved!.entries.whereType<LorebookSlotPromptEntry>().last.slotKey,
@@ -159,10 +159,7 @@ void main() {
           }))!;
       await launch(
         tester,
-        PresetEditorPage(
-          kind: CharacterKind.assistant,
-          characterId: character.id,
-        ),
+        PresetEditorPage(kind: PresetKind.assistant, characterId: character.id),
         size: const Size(1000, 900),
       );
       await tester.tap(find.byTooltip('预览消息'));
@@ -172,6 +169,34 @@ void main() {
       expect(find.text('规则：始终激活'), findsOneWidget);
       expect(find.textContaining('预设缺少或停用了插槽 missing'), findsOneWidget);
       expect(find.text('不应插入'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'group preset previews its own background and a member with empty history',
+    (tester) async {
+      await tester.runAsync(() async {
+        final role = await container
+            .read(charactersProvider.notifier)
+            .createRoleplay('旅人', prompt: '角色的设定');
+        await container
+            .read(chatGroupsProvider.notifier)
+            .create('旅行团', memberCharacterIds: [role.id], prompt: '山间规则');
+      });
+      await launch(
+        tester,
+        const PresetEditorPage(kind: PresetKind.group),
+        size: const Size(1000, 1000),
+      );
+      await tester.tap(find.byTooltip('预览消息'));
+      await waitFor(
+        tester,
+        () => find.textContaining('山间规则').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('旅行团。'), findsOneWidget);
+      expect(find.textContaining('角色的设定'), findsOneWidget);
+      expect(find.textContaining('未知占位符'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -210,7 +235,7 @@ void main() {
           (await tester.runAsync(
             () async => (await container.read(
               presetRepositoryProvider.future,
-            )).get(CharacterKind.assistant),
+            )).get(PresetKind.assistant),
           ))!;
       expect(saved.entries.map((e) => e.name), [
         '后置提醒',
@@ -250,7 +275,7 @@ void main() {
                 .send('历史 {{char}}');
             return conversation.id;
           }))!;
-      final preset = Preset.builtIn(CharacterKind.assistant).copyWith(
+      final preset = Preset.builtIn(PresetKind.assistant).copyWith(
         entries: const [
           TextPromptEntry(
             id: 'text',
@@ -266,7 +291,7 @@ void main() {
       await launch(
         tester,
         PresetEditorPage(
-          kind: CharacterKind.assistant,
+          kind: PresetKind.assistant,
           conversationId: conversationId,
         ),
         size: const Size(1000, 800),
@@ -284,10 +309,7 @@ void main() {
   testWidgets(
     'phone editor scrolls expanded help when the keyboard reduces the viewport',
     (tester) async {
-      await launch(
-        tester,
-        const PresetEditorPage(kind: CharacterKind.assistant),
-      );
+      await launch(tester, const PresetEditorPage(kind: PresetKind.assistant));
       await tester.tap(find.text('占位符说明'));
       await tester.pumpAndSettle();
       tester.view.viewInsets = const FakeViewPadding(bottom: 320);
@@ -308,12 +330,12 @@ void main() {
   testWidgets(
     'reset replaces saved content and the draft for only the edited builtin',
     (tester) async {
-      final assistant = Preset.builtIn(CharacterKind.assistant).copyWith(
+      final assistant = Preset.builtIn(PresetKind.assistant).copyWith(
         entries: const [
           TextPromptEntry(id: 'a', name: '助手修改', content: '助手自定义'),
         ],
       );
-      final roleplay = Preset.builtIn(CharacterKind.roleplay).copyWith(
+      final roleplay = Preset.builtIn(PresetKind.roleplay).copyWith(
         entries: const [
           TextPromptEntry(id: 'r', name: '角色修改', content: '角色自定义'),
         ],
@@ -347,9 +369,9 @@ void main() {
           (await tester.runAsync(
             () async => (await container.read(
               presetRepositoryProvider.future,
-            )).get(CharacterKind.roleplay),
+            )).get(PresetKind.roleplay),
           ))!;
-      expect(saved.toJson(), Preset.builtIn(CharacterKind.roleplay).toJson());
+      expect(saved.toJson(), Preset.builtIn(PresetKind.roleplay).toJson());
       expect(
         container.read(presetsProvider).requireValue.items.first.toJson(),
         assistant.toJson(),
@@ -384,7 +406,7 @@ void main() {
   testWidgets('failed reset retains the draft and can be retried', (
     tester,
   ) async {
-    await launch(tester, const PresetEditorPage(kind: CharacterKind.assistant));
+    await launch(tester, const PresetEditorPage(kind: PresetKind.assistant));
     await tester.tap(key('add-prompt-entry'));
     await tester.pumpAndSettle();
     await tester.enterText(key('entry-name'), '保留草稿');

@@ -29,7 +29,7 @@ class CharacterKindSwitch extends StatelessWidget {
           unselectedLabelColor: colors.onSurfaceVariant,
           labelStyle: const TextStyle(fontWeight: FontWeight.w600),
           splashBorderRadius: BorderRadius.circular(24),
-          tabs: const [Tab(text: '角色'), Tab(text: '助手')],
+          tabs: const [Tab(text: '聊天'), Tab(text: '助手')],
         ),
       ),
     );

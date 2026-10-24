@@ -87,7 +87,7 @@ void main() {
       expect(loaded.messages.single.contextUsage, isNull);
       expect(await file.readAsString(), original);
       await repository.save(loaded);
-      expect(jsonDecode(await file.readAsString())['schemaVersion'], 9);
+      expect(jsonDecode(await file.readAsString())['schemaVersion'], 10);
     },
   );
 
@@ -205,7 +205,7 @@ void main() {
                 ).readAsString(),
               )
               as Map;
-      expect(saved['schemaVersion'], 9);
+      expect(saved['schemaVersion'], 10);
       expect(saved['cursorNodeId'], 'c');
       expect(saved.containsKey('messages'), isFalse);
       expect(saved.containsKey('branches'), isFalse);

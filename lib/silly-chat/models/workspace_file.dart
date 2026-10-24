@@ -1,5 +1,10 @@
 import 'dart:typed_data';
 
+bool isWorkspaceImagePath(String path) => RegExp(
+  r'\.(png|jpe?g|gif|webp|bmp|wbmp)$',
+  caseSensitive: false,
+).hasMatch(path);
+
 class WorkspaceEntry {
   const WorkspaceEntry({
     required this.path,

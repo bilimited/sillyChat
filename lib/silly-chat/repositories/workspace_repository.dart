@@ -23,7 +23,8 @@ class WorkspaceRepository {
 
   Future<WorkspaceListing> list(String path, {void Function()? authorize}) =>
       _store.list(path, authorize: authorize);
-  Future<WorkspaceFile> readFile(String path) => _store.read(path);
+  Future<WorkspaceFile> readFile(String path, {int? maxBytes}) =>
+      _store.read(path, maxBytes: maxBytes ?? maxFileBytes);
 
   Future<WorkspaceDocument> readText(
     String path, {

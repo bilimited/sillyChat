@@ -58,12 +58,14 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
   Future<GroupConversation> createGroup(
     String name, {
     required String groupId,
+    Iterable<String> lorebookIds = const [],
   }) async {
     final now = DateTime.now().toUtc();
     final conversation = GroupConversation(
       id: const Uuid().v4(),
       name: name,
       groupId: groupId,
+      lorebookIds: lorebookIds,
       createdAt: now,
       updatedAt: now,
     );

@@ -5,10 +5,15 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/character.dart';
 import '../../models/attachment.dart';
+import '../../models/workspace_file.dart';
+import '../../notifiers/workspace_notifier.dart';
+import '../workspace/workspace_page.dart';
 import '../../api/api.dart' as api;
 import '../../notifiers/chat_images.dart';
 import '../../widgets/image_attachment_picker.dart';
 import '../../models/conversation.dart';
+import '../../models/chat_group.dart';
+import '../../notifiers/chat_group_notifier.dart';
 import '../../models/message.dart';
 import '../../models/lorebook.dart';
 import '../../notifiers/character_notifier.dart';
@@ -19,6 +24,7 @@ import '../../notifiers/settings_notifier.dart';
 import '../../notifiers/chat_reply_state.dart';
 import '../../notifiers/conversation_notifier.dart';
 import '../../widgets/character_avatar.dart';
+import '../../widgets/character_wheel.dart';
 import '../../widgets/chat_composer.dart';
 import '../../widgets/chat_lorebook_chips.dart';
 import '../../widgets/input_autocomplete.dart';
@@ -37,6 +43,7 @@ class ChatPage extends ConsumerStatefulWidget {
     super.key,
     this.conversationId,
     this.characterId,
+    this.groupId,
     this.onOpenNavigation,
     this.onChooseCharacter,
     this.onConversationCreated,
@@ -48,6 +55,7 @@ class ChatPage extends ConsumerStatefulWidget {
 
   final String? conversationId;
   final String? characterId;
+  final String? groupId;
   final VoidCallback? onOpenNavigation;
   final VoidCallback? onChooseCharacter;
   final ValueChanged<String>? onConversationCreated;
@@ -74,6 +82,33 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _sending = false;
   bool _changingMessage = false;
 
+  Future<String> _ensureConversation(
+    ProviderContainer container,
+    Character? character,
+    ChatGroup? group, {
+    Iterable<String> lorebookIds = const [],
+  }) async {
+    if (_conversationId case final id?) return id;
+    final conversations = container.read(conversationsProvider.notifier);
+    final conversation =
+        group != null
+            ? await conversations.createGroup(
+              group.name,
+              groupId: group.id,
+              lorebookIds: lorebookIds,
+            )
+            : await conversations.createDirect(
+              character!.name,
+              characterId: character.id,
+              lorebookIds: lorebookIds,
+            );
+    if (mounted) {
+      setState(() => _conversationId = conversation.id);
+      widget.onConversationCreated?.call(conversation.id);
+    }
+    return conversation.id;
+  }
+
   @override
   void dispose() {
     _input.dispose();
@@ -87,7 +122,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _send(Character? character) async {
+  Future<void> _send(Character? character, ChatGroup? group) async {
     if (_sending ||
         _pickingImages ||
         (_input.text.trim().isEmpty && _images.isEmpty))
@@ -97,7 +132,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // 操作可以在页面离开后继续，不在异步间隙后访问 WidgetRef。
     final container = ProviderScope.containerOf(context, listen: false);
     var id = _conversationId;
-    if (id == null && character == null) return;
+    if (id == null && character == null && group == null) return;
     setState(() {
       _sending = true;
       _sendError = null;
@@ -105,42 +140,49 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     try {
       final current =
           id == null
-              ? DirectConversation(
-                id: 'pending-conversation',
-                name: character!.name,
-                characterId: character.id,
-                createdAt: DateTime.now(),
-                updatedAt: DateTime.now(),
-              )
+              ? group != null
+                  ? GroupConversation(
+                    id: 'pending-conversation',
+                    name: group.name,
+                    groupId: group.id,
+                    createdAt: DateTime.now(),
+                    updatedAt: DateTime.now(),
+                  )
+                  : DirectConversation(
+                    id: 'pending-conversation',
+                    name: character!.name,
+                    characterId: character.id,
+                    createdAt: DateTime.now(),
+                    updatedAt: DateTime.now(),
+                  )
               : await container.read(chatProvider(id).future);
       if (current == null) throw StateError('会话不存在');
-      final approval = await _approveImages(
-        container.read(chatImagesProvider),
-        withImageDraftMessage(
-          current,
-          text,
-          images.map((d) => d.attachment.id).toList(),
-        ),
-        drafts: images,
-      );
+      final approval =
+          current is GroupConversation
+              ? (allowed: true, modelKey: null as String?)
+              : await _approveImages(
+                container.read(chatImagesProvider),
+                withImageDraftMessage(
+                  current,
+                  text,
+                  images.map((d) => d.reference).toList(),
+                ),
+                drafts: images,
+              );
       if (!approval.allowed) return;
       if (id == null) {
-        final conversation = await container
-            .read(conversationsProvider.notifier)
-            .createDirect(character!.name, characterId: character.id);
-        id = conversation.id;
-        if (mounted) {
-          setState(() => _conversationId = id);
-          widget.onConversationCreated?.call(id);
-        }
+        id = await _ensureConversation(container, character, group);
       }
-      await container
-          .read(chatProvider(id).notifier)
-          .sendAndReply(
-            text,
-            images: images,
-            approvedImageModelKey: approval.modelKey,
-          );
+      final chat = container.read(chatProvider(id).notifier);
+      if (current is GroupConversation) {
+        await chat.send(text, images: images);
+      } else {
+        await chat.sendAndReply(
+          text,
+          images: images,
+          approvedImageModelKey: approval.modelKey,
+        );
+      }
       if (!mounted) return;
       _input.clear();
       setState(() {
@@ -176,7 +218,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return value.text.substring(1).trim().toLowerCase();
   }
 
-  Future<void> _activateLorebook(Lorebook book, Character? character) async {
+  Future<void> _activateLorebook(
+    Lorebook book,
+    Character? character,
+    ChatGroup? group,
+  ) async {
     if (_changingMessage || _sending || _pickingImages) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final input = _input.value;
@@ -184,17 +230,26 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     try {
       final id = _conversationId;
       if (id == null) {
-        if (character == null) throw StateError('请先选择角色或助手');
-        final conversation = await container
-            .read(conversationsProvider.notifier)
-            .createDirect(
-              character.name,
-              characterId: character.id,
-              lorebookIds: [book.id],
-            );
-        if (!mounted) return;
-        setState(() => _conversationId = conversation.id);
-        widget.onConversationCreated?.call(conversation.id);
+        if (group != null) {
+          await _ensureConversation(
+            container,
+            character,
+            group,
+            lorebookIds: [book.id],
+          );
+        } else {
+          if (character == null) throw StateError('请先选择角色或助手');
+          final conversation = await container
+              .read(conversationsProvider.notifier)
+              .createDirect(
+                character.name,
+                characterId: character.id,
+                lorebookIds: [book.id],
+              );
+          if (!mounted) return;
+          setState(() => _conversationId = conversation.id);
+          widget.onConversationCreated?.call(conversation.id);
+        }
       } else {
         await container
             .read(chatProvider(id).notifier)
@@ -239,10 +294,59 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  Future<void> _pickWorkspaceFile() async {
+    if (_pickingImages || _sending) return;
+    setState(() => _pickingImages = true);
+    try {
+      final path = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => const WorkspacePage(selectFile: true),
+        ),
+      );
+      if (path == null || !mounted) return;
+      if (isWorkspaceImagePath(path)) {
+        if (_images.length >= 8) {
+          throw const FormatException('每条消息最多选择 8 张图片');
+        }
+        final reference = ImageReference.workspace(path);
+        if (_images.any((image) => image.reference == reference)) {
+          throw const FormatException('此图片已添加');
+        }
+        final image = await ref.read(chatImagesProvider).read(reference);
+        if (!mounted) return;
+        setState(() => _images.add(image));
+      } else {
+        final document = await ref
+            .read(workspaceProvider.notifier)
+            .readText(path);
+        if (!mounted) return;
+        final separator = _input.text.isEmpty ? '' : '\n\n';
+        final text =
+            '${_input.text}$separator【文件：$path】\n${document.text}\n【文件结束】';
+        _input.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+      }
+      setState(() => _sendError = null);
+    } catch (error) {
+      if (mounted)
+        setState(() {
+          _sendError =
+              error is FormatException
+                  ? error.message
+                  : '无法读取创作空间文件，请重新选择：$error';
+        });
+    } finally {
+      if (mounted) setState(() => _pickingImages = false);
+    }
+  }
+
   Future<({bool allowed, String? modelKey})> _approveImages(
     ChatImages checker,
     Conversation conversation, {
     String? regenerateMessageId,
+    String? replyCharacterId,
     List<ImageDraft> drafts = const [],
   }) async {
     String? key;
@@ -251,6 +355,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         await checker.check(
           conversation,
           regenerateMessageId: regenerateMessageId,
+          replyCharacterId: replyCharacterId,
           approvedModelKey: key,
           drafts: drafts,
         );
@@ -336,7 +441,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           (_) => MessageEditorDialog(
             content: message.content,
             attachmentIds: message.attachmentIds,
-            allowImages: message.sender is UserSender,
+            allowImages: true,
             onSave: (text, ids, drafts) async {
               String? modelKey;
               while (true) {
@@ -397,24 +502,37 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
-  Future<void> _retryReply([String? messageId]) async {
-    final id = _conversationId;
-    if (id == null || _changingMessage || _sending) return;
+  Future<void> _retryReply([
+    String? messageId,
+    String? replyCharacterId,
+    ChatGroup? newGroup,
+  ]) async {
+    var id = _conversationId;
+    if ((id == null && newGroup == null) || _changingMessage || _sending)
+      return;
     final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _changingMessage = true);
     try {
+      id ??= await _ensureConversation(container, null, newGroup);
       final conversation = await container.read(chatProvider(id).future);
       if (conversation == null) return;
+      if (conversation is GroupConversation && replyCharacterId == null) {
+        final last = conversation.messages.lastOrNull;
+        if (last?.sender is! CharacterSender) return;
+        messageId = last!.id;
+      }
       final approval = await _approveImages(
         container.read(chatImagesProvider),
         conversation,
         regenerateMessageId: messageId,
+        replyCharacterId: replyCharacterId,
       );
       if (approval.allowed)
         container
             .read(chatProvider(id).notifier)
             .generateReply(
               regenerateMessageId: messageId,
+              replyCharacterId: replyCharacterId,
               approvedImageModelKey: approval.modelKey,
             );
     } catch (error) {
@@ -427,6 +545,45 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       if (mounted) setState(() => _changingMessage = false);
     }
   }
+
+  Future<void> _chooseSpeaker(
+    ChatGroup group,
+    Map<String, Character> characters,
+  ) async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder:
+          (context) => Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: const EdgeInsets.all(16),
+            child: CharacterWheel(
+              characters: [
+                for (final id in group.memberCharacterIds)
+                  if (characters[id] case final character?
+                      when !character.isUser)
+                    character,
+              ],
+              onCharacterSelected:
+                  (character) => Navigator.pop(context, character.id),
+            ),
+          ),
+    );
+    if (selected == null || !mounted) return;
+    await _retryReply(null, selected, group);
+  }
+
+  Widget _emptyGroup(ChatGroup? group) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Text(
+        group == null
+            ? '群聊定义已删除或无法读取，历史消息仍会保留。'
+            : '${group.name}\n\n发送消息后，手动选择一位角色发言。也可以直接让角色开始对话。',
+        textAlign: TextAlign.center,
+      ),
+    ),
+  );
 
   Widget _empty(Character? character, {bool missing = false}) => Center(
     child: SingleChildScrollView(
@@ -501,7 +658,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   ) async {
     final now = DateTime.now();
     final snapshot =
-        conversation is DirectConversation
+        conversation != null
             ? conversation
             : _conversationId == null && character != null
             ? DirectConversation(
@@ -555,6 +712,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
+                      if (snapshot is GroupConversation &&
+                          snapshot.targetCharacterId == null)
+                        const Text('尚无回复角色，请先指定群成员发言后检视上下文。'),
                     ],
                   ),
                 ),
@@ -565,7 +725,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   ),
                   FilledButton.tonal(
                     onPressed:
-                        snapshot == null
+                        snapshot == null || snapshot.targetCharacterId == null
                             ? null
                             : () => Navigator.pop(context, true),
                     child: const Text('检视上下文'),
@@ -601,13 +761,27 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         book.id: book,
     };
     final conversation = snapshot?.asData?.value;
+    final groupId =
+        conversation is GroupConversation
+            ? conversation.groupId
+            : widget.groupId;
+    final isGroup = groupId != null;
+    final groups = isGroup ? ref.watch(chatGroupsProvider) : null;
+    final group =
+        groups?.asData?.value.items
+            .where((group) => group.id == groupId)
+            .firstOrNull;
     final characterId =
-        conversation is DirectConversation
-            ? conversation.characterId
+        conversation != null
+            ? conversation.targetCharacterId
             : widget.characterId;
     final character = byId[characterId];
     final ready =
-        id == null ? character != null : conversation is DirectConversation;
+        isGroup
+            ? group != null && (id == null || conversation != null)
+            : id == null
+            ? character != null
+            : conversation is DirectConversation;
     final missing =
         characterId != null && character == null && !characters.isLoading;
     final sources = resolveLorebookSources(
@@ -620,7 +794,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         settings.hasError ||
         !characters.hasValue ||
         characters.hasError ||
-        character == null;
+        (characterId != null && character == null);
     final busy =
         _sending || _pickingImages || reply.running || _changingMessage;
     Widget body;
@@ -630,15 +804,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       body = const Center(child: CircularProgressIndicator());
     } else if (id != null && conversation == null) {
       body = _unavailable('会话已不存在，请从侧边栏开始新的聊天。');
-    } else if (conversation is GroupConversation) {
-      body = _unavailable('群聊界面将在后续阶段开放。');
     } else if (characters.hasError) {
       body = _unavailable(
         '角色信息加载失败，请重试。',
         onRetry: () => ref.invalidate(charactersProvider),
       );
     } else if (conversation == null || conversation.messages.isEmpty) {
-      body = _empty(character, missing: missing);
+      body = isGroup ? _emptyGroup(group) : _empty(character, missing: missing);
     } else {
       final messages = conversation.messages;
       final lastUserIndex = messages.lastIndexWhere(
@@ -688,8 +860,17 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     ),
                 toolbar: _toolbar(
                   message,
-                  canRewind: index < lastUserIndex,
-                  canEdit: index == lastUserIndex,
+                  canRewind:
+                      isGroup
+                          ? index < messages.length - 1
+                          : index < lastUserIndex,
+                  canEdit:
+                      isGroup
+                          ? index == messages.length - 1 &&
+                              !message.parts.any(
+                                (part) => part is MessageToolRoundPart,
+                              )
+                          : index == lastUserIndex,
                   canRetry:
                       index == messages.length - 1 && sender is CharacterSender,
                   generating: reply.running,
@@ -712,13 +893,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 ),
         title: Row(
           children: [
-            if (character != null) ...[
+            if (isGroup) ...[
+              const Icon(Icons.groups_outlined),
+              const SizedBox(width: 12),
+            ] else if (character != null) ...[
               CharacterAvatar(character: character, radius: 18),
               const SizedBox(width: 12),
             ],
             Expanded(
               child: Text(
-                character?.name ?? conversation?.name ?? '新聊天',
+                isGroup
+                    ? group?.name ?? conversation?.name ?? '群聊'
+                    : character?.name ?? conversation?.name ?? '新聊天',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -748,6 +934,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         child: Column(
           children: [
             const ConversationIndexWarning(),
+            if (isGroup && group == null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  groups?.isLoading == true ? '正在加载群聊…' : '群聊已删除或无法读取，历史仍可查看。',
+                ),
+              ),
             if (missing && conversation != null)
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -796,7 +989,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                             TextButton(
                               key: const ValueKey('retry-reply'),
                               onPressed:
-                                  () => _retryReply(reply.retryMessageId),
+                                  busy ||
+                                          (isGroup &&
+                                              conversation
+                                                      ?.messages
+                                                      .lastOrNull
+                                                      ?.sender
+                                                  is! CharacterSender)
+                                      ? null
+                                      : () => _retryReply(reply.retryMessageId),
                               child: const Text('重试回复'),
                             ),
                           ],
@@ -878,12 +1079,32 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                           : '没有可选的匹配世界书',
                                     ),
                         onSelected:
-                            (book) => _activateLorebook(book, character),
+                            (book) => _activateLorebook(book, character, group),
                         child: ChatComposer(
                           controller: _input,
                           focusNode: _inputFocus,
                           enabled: ready && !characters.hasError,
                           busy: busy,
+                          secondaryAction:
+                              isGroup
+                                  ? IconButton.filledTonal(
+                                    key: const ValueKey('choose-group-speaker'),
+                                    tooltip: '让角色发言',
+                                    style: IconButton.styleFrom(
+                                      shape: const CircleBorder(),
+                                    ),
+                                    onPressed:
+                                        busy ||
+                                                group == null ||
+                                                !characters.hasValue ||
+                                                characters.hasError
+                                            ? null
+                                            : () => _chooseSpeaker(group, byId),
+                                    icon: const Icon(
+                                      Icons.record_voice_over_outlined,
+                                    ),
+                                  )
+                                  : null,
                           references:
                               sources.isEmpty
                                   ? null
@@ -900,18 +1121,21 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                   ),
                           images: _images,
                           onAddImages: _pickImages,
+                          onAddWorkspaceFile: _pickWorkspaceFile,
                           onRemoveImage:
                               (index) =>
                                   setState(() => _images.removeAt(index)),
                           error: _sendError,
-                          onSend: () => _send(character),
+                          onSend: () => _send(character, group),
                         ),
                       ),
                       if (ready)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: Text(
-                            settings.asData?.value.defaultModel == null
+                            isGroup
+                                ? '发送仅保存消息，回复需手动指定角色'
+                                : settings.asData?.value.defaultModel == null
                                 ? '请在设置中配置服务商并选择默认模型'
                                 : '回复由 AI 生成',
                             style: Theme.of(

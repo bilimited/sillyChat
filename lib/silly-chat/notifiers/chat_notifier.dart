@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../api/api.dart' as api;
 import '../models/conversation.dart';
 import '../models/character.dart';
+import '../models/preset.dart';
 import '../models/message.dart';
 import '../models/message_history_graph.dart';
 import '../models/attachment.dart';
@@ -43,7 +44,7 @@ final chatHistoryGraphProvider = Provider.autoDispose
 
 /// 只构建打开检视页时的会话快照，不发起生成或修改聊天记录。
 final chatContextInspectionProvider = FutureProvider.autoDispose
-    .family<ChatContextResult, DirectConversation>((ref, conversation) async {
+    .family<ChatContextResult, Conversation>((ref, conversation) async {
       final result = await _buildReplyContext(ref, conversation);
       final messages = await ref
           .read(chatImagesProvider)
@@ -70,7 +71,8 @@ final chatContextInspectionProvider = FutureProvider.autoDispose
 /// 实际发送与检视共用预设解析、变量替换和世界书筛选/注入流程。
 Future<ChatContextResult> _buildReplyContext(
   Ref ref,
-  DirectConversation conversation, {
+  Conversation conversation, {
+  String? replyCharacterId,
   String? regenerateMessageId,
   RoleplayCharacter? userCharacter,
 }) async {
@@ -78,20 +80,40 @@ Future<ChatContextResult> _buildReplyContext(
   userCharacter ??= ref.read(activeUserCharacterProvider).requireValue;
   final characters = {for (final c in collection.items) c.id: c};
   characters[userCharacter.id] = userCharacter;
-  final character = await (await ref.read(
+  final group =
+      conversation is GroupConversation
+          ? await (await ref.read(
+            chatGroupRepositoryProvider.future,
+          )).get(conversation.groupId)
+          : null;
+  var character =
+      selectChatHistory(
+        conversation: conversation,
+        group: group,
+        characters: characters,
+        replyCharacterId: replyCharacterId,
+        regenerateMessageId: regenerateMessageId,
+      ).target;
+  final stored = await (await ref.read(
     characterRepositoryProvider.future,
-  )).get(conversation.characterId);
-  if (character == null)
-    throw StateError('回复角色不存在: ${conversation.characterId}');
+  )).get(character.id);
+  if (stored == null) throw StateError('回复角色不存在: ${character.id}');
+  character = stored;
   characters[character.id] = character;
   final requestTime = DateTime.now();
   final preset = await ref
       .read(presetsProvider.notifier)
-      .resolve(character.kind);
+      .resolve(
+        conversation is GroupConversation
+            ? PresetKind.group
+            : PresetKind.forCharacter(character.kind),
+      );
   final settings = await ref.read(settingsProvider.future);
   final lorebooks = await ref.read(lorebooksProvider.future);
   return buildLorebookChatContext(
     conversation: conversation,
+    group: group,
+    replyCharacterId: character.id,
     characters: characters,
     userCharacter: userCharacter,
     regenerateMessageId: regenerateMessageId,
@@ -250,13 +272,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
 
   Future<void> deactivateLorebook(String bookId) => _serial((repository) async {
     final current = await _current();
-    if (current is! DirectConversation) throw StateError('群聊界面尚未开放');
     final settings = await ref.read(settingsProvider.future);
     final characters = await ref.read(characterRepositoryProvider.future);
-    final character = await characters.get(current.characterId);
-    if (character == null) throw StateError('角色暂不可用，无法修改激活来源');
+    final targetId = current.targetCharacterId;
+    final character = targetId == null ? null : await characters.get(targetId);
+    if (targetId != null && character == null)
+      throw StateError('角色暂不可用，无法修改激活来源');
     if (settings.globalLorebookIds.contains(bookId) ||
-        character.lorebookIds.contains(bookId)) {
+        (character?.lorebookIds.contains(bookId) ?? false)) {
       throw StateError('全局或角色激活的世界书无法在聊天中停用');
     }
     await _publish(
@@ -296,17 +319,25 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<({Message message, String? replyCharacterId})> send(
     String content, {
     List<String> attachmentIds = const [],
+    List<ImageDraft> images = const [],
   }) => _serial((repository) async {
     final current = await _current();
     await ref.read(charactersProvider.future);
     final user = ref.read(activeUserCharacterProvider).requireValue;
+    final ids = [...attachmentIds, ...images.map((image) => image.reference)];
+    await _saveImages(
+      images,
+      withImageDraftMessage(current, content, ids),
+      null,
+    );
     final message = await _add(
       repository,
       current,
       UserSender(user.id),
       content,
-      attachmentIds: attachmentIds,
+      attachmentIds: ids,
     );
+    ref.read(chatReplyProvider(id).notifier).update(const ChatReplyState());
     return (
       message: message,
       replyCharacterId: switch (current) {
@@ -329,7 +360,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       withImageDraftMessage(
         current,
         content,
-        images.map((d) => d.attachment.id).toList(),
+        images.map((d) => d.reference).toList(),
       ),
       approvedImageModelKey,
     );
@@ -338,7 +369,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       current,
       UserSender(user.id),
       content,
-      attachmentIds: images.map((d) => d.attachment.id).toList(),
+      attachmentIds: images.map((d) => d.reference).toList(),
     );
   }, approvedImageModelKey: approvedImageModelKey);
 
@@ -351,16 +382,19 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         images.any((d) => d.attachment.purpose != AttachmentPurpose.messages)) {
       throw const FormatException('只能发送最多 8 张聊天分类的图片附件');
     }
-    await ref
-        .read(chatImagesProvider)
-        .check(
-          preview,
-          approvedModelKey: approvedImageModelKey,
-          drafts: images,
-        );
-    if (images.isEmpty) return;
+    if (preview is DirectConversation)
+      await ref
+          .read(chatImagesProvider)
+          .check(
+            preview,
+            approvedModelKey: approvedImageModelKey,
+            drafts: images,
+          );
+    final uploads =
+        images.where((image) => image.workspacePath == null).toList();
+    if (uploads.isEmpty) return;
     final attachments = await ref.read(attachmentRepositoryProvider.future);
-    for (final image in images) {
+    for (final image in uploads) {
       await attachments.save(image);
     }
   }
@@ -394,16 +428,19 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   /// UI → 业务上下文 → API → 消息树/文件的桥接。整个生成占用此会话的修改队列，
   /// 同一会话不能并发生成或编辑；不同会话互不阻塞。
   Future<void> generateReply({
+    String? replyCharacterId,
     String? regenerateMessageId,
     String? approvedImageModelKey,
   }) {
     return _runReply(
+      replyCharacterId: replyCharacterId,
       regenerateMessageId: regenerateMessageId,
       approvedImageModelKey: approvedImageModelKey,
     );
   }
 
   Future<void> _runReply({
+    String? replyCharacterId,
     String? regenerateMessageId,
     String? approvedImageModelKey,
     Future<void> Function(ConversationRepository, RoleplayCharacter)? prepare,
@@ -433,7 +470,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       final original = await _current();
       if (original is! DirectConversation) {
         if (prepare != null) return;
-        throw StateError('群聊生成尚未接入');
+        if (replyCharacterId == null && regenerateMessageId == null) {
+          throw StateError('请指定群成员发言');
+        }
       }
       if (regenerateMessageId != null &&
           (original.messages.isEmpty ||
@@ -444,9 +483,11 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       final context = await _buildReplyContext(
         ref,
         original,
+        replyCharacterId: replyCharacterId,
         regenerateMessageId: regenerateMessageId,
         userCharacter: user,
       );
+      final targetId = replyCharacterId ?? original.targetCharacterId!;
       final messages = context.messages;
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');
       final resolved = await resolveChatModel(ref);
@@ -482,7 +523,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         final message = Message(
           id: messageId,
           parentId: base.cursorNodeId,
-          sender: CharacterSender(original.characterId),
+          sender: CharacterSender(targetId),
           parts: parts,
           createdAt: now,
           state: messageState,
@@ -529,7 +570,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           final definitions =
               resolved.model.supportsTools == false
                   ? <api.ToolDefinition>[]
-                  : await tools.definitions(original.characterId);
+                  : await tools.definitions(targetId);
           checkStopped();
           final request = api.ChatRequest(
             model: resolved.model.id,
@@ -639,7 +680,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           final character =
               (await ref.read(
                 charactersProvider.future,
-              )).items.where((c) => c.id == original.characterId).firstOrNull;
+              )).items.where((c) => c.id == targetId).firstOrNull;
           if (character is! AssistantCharacter)
             throw StateError('此发送者不能调用工具，回复已停止。');
           if (toolRounds >= 10)
@@ -667,7 +708,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
             await save(); // 若保存失败，禁止开始文件操作。
             checkStopped();
             final output = await tools.executeCall(
-              original.characterId,
+              targetId,
               call,
               isCancelled: () => _cancelReply,
             );
@@ -801,35 +842,70 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     return message;
   }
 
-  /// 只替换当前路径的最后一条用户消息。旧输入和原回复留在树中，
-  /// 新输入落盘后自动回复；API 失败不使调用方重复提交编辑。
+  /// 单聊编辑最新用户消息并自动回复；群聊编辑末条普通消息，只保存新分支。
+  /// 旧输入和原回复留在树中，API 失败不使调用方重复提交编辑。
   Future<Message> editMessage(
     String messageId,
     String content, {
     List<String>? attachmentIds,
     List<ImageDraft> images = const [],
     String? approvedImageModelKey,
-  }) => _changeAndReply((repository, user) async {
-    final current = await _current();
-    final index = current.messages.lastIndexWhere(
-      (m) => m.sender is UserSender,
-    );
-    if (index < 0 || current.messages[index].id != messageId) {
-      throw StateError('只能编辑当前路径的最新一条用户消息，请先回溯');
+  }) async {
+    Future<Message> change(
+      ConversationRepository repository,
+      RoleplayCharacter? user,
+    ) async {
+      final current = await _current();
+      final index =
+          current is GroupConversation
+              ? current.messages.length - 1
+              : current.messages.lastIndexWhere((m) => m.sender is UserSender);
+      if (index < 0 || current.messages[index].id != messageId) {
+        throw StateError('只能编辑当前路径最新的可编辑消息，请先回溯');
+      }
+      final original = current.messages[index];
+      if (original.parts.any((part) => part is MessageToolRoundPart)) {
+        throw StateError('工具调用记录不能作为普通消息编辑');
+      }
+      final ids = attachmentIds ?? original.attachmentIds;
+      if (content.trim().isEmpty && ids.isEmpty)
+        throw ArgumentError('消息内容不能为空');
+      final base = current.copyWith(
+        history: current.history.moveTo(original.parentId),
+      );
+      await _saveImages(
+        images,
+        withImageDraftMessage(base, content, ids),
+        approvedImageModelKey,
+      );
+      return _add(
+        repository,
+        base,
+        original.sender,
+        content,
+        attachmentIds: ids,
+      );
     }
-    final original = current.messages[index];
-    final ids = attachmentIds ?? original.attachmentIds;
-    if (content.trim().isEmpty && ids.isEmpty) throw ArgumentError('消息内容不能为空');
-    final base = current.copyWith(
-      history: current.history.moveTo(original.parentId),
-    );
-    await _saveImages(
-      images,
-      withImageDraftMessage(base, content, ids),
-      approvedImageModelKey,
-    );
-    return _add(repository, base, original.sender, content, attachmentIds: ids);
-  }, approvedImageModelKey: approvedImageModelKey);
+
+    final link = ref.keepAlive();
+    try {
+      if (await _current() is GroupConversation) {
+        return await _serial((repository) async {
+          final message = await change(repository, null);
+          ref
+              .read(chatReplyProvider(id).notifier)
+              .update(const ChatReplyState());
+          return message;
+        });
+      }
+      return await _changeAndReply(
+        change,
+        approvedImageModelKey: approvedImageModelKey,
+      );
+    } finally {
+      link.close();
+    }
+  }
 
   /// 只移动指针，不修改节点。保存失败时仍停留在原路径。
   Future<void> moveTo(String? nodeId) => _serial((repository) async {
@@ -850,9 +926,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       throw const FormatException('每条消息最多选择 8 张图片');
     }
     if (ids.isEmpty) return;
-    final attachments = await ref.read(attachmentRepositoryProvider.future);
     for (final id in ids) {
-      await attachments.file(AttachmentPurpose.messages, id);
+      await ref.read(chatImagesProvider).read(id);
     }
   }
 

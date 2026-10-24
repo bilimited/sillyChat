@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter_example/silly-chat/repositories/workspace_repository.dart';
+import 'package:flutter_example/silly-chat/notifiers/workspace_notifier.dart';
 import 'attachment_test_support.dart';
 import 'package:crop_your_image/crop_your_image.dart';
 import 'package:flutter_example/silly-chat/models/attachment.dart';
@@ -28,6 +30,7 @@ import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_connection.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_reply_state.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/pages/chat/chat_page.dart';
 import 'package:flutter_example/silly-chat/pages/chat/chat_context_page.dart';
@@ -199,6 +202,7 @@ void main() {
     WidgetTester tester, {
     String? id,
     String? characterId = 'role',
+    String? groupId,
     bool app = false,
   }) async {
     await tester.runAsync(() => container.read(conversationsProvider.future));
@@ -211,7 +215,11 @@ void main() {
                 : MaterialApp(
                   theme: ThemeData.light(),
                   darkTheme: ThemeData.dark(),
-                  home: ChatPage(conversationId: id, characterId: characterId),
+                  home: ChatPage(
+                    conversationId: id,
+                    characterId: characterId,
+                    groupId: groupId,
+                  ),
                 ),
       ),
     );
@@ -253,6 +261,231 @@ void main() {
   Finder deactivate(String id) => find.descendant(
     of: find.byKey(ValueKey('active-lorebook-$id')),
     matching: find.byTooltip('停用世界书'),
+  );
+
+  testWidgets(
+    'group sends without an API and manually selects a speaker; last user cannot retry',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final group =
+          (await tester.runAsync(
+            () => container
+                .read(chatGroupsProvider.notifier)
+                .create(
+                  '旅途',
+                  memberCharacterIds: ['role', 'assistant'],
+                  prompt: '旅行中的群聊',
+                ),
+          ))!;
+      await launch(tester, characterId: null, groupId: group.id);
+      final speaker = find.byKey(const ValueKey('choose-group-speaker'));
+      expect(
+        tester.widget<IconButton>(speaker).style!.shape!.resolve({}),
+        isA<CircleBorder>(),
+      );
+      expect(
+        tester.getCenter(speaker).dy,
+        closeTo(tester.getCenter(send()).dy, .01),
+      );
+      expect(
+        tester.getCenter(speaker).dx,
+        lessThan(tester.getCenter(send()).dx),
+      );
+      expect(find.widgetWithText(OutlinedButton, '让角色发言'), findsNothing);
+      await tester.enterText(input(), '出发');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () =>
+            container
+                .read(conversationsProvider)
+                .requireValue
+                .items
+                .isNotEmpty &&
+            !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+      );
+      final id =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      expect(
+        (await tester.runAsync(
+          () => repository.get(id),
+        ))!.messages.single.content,
+        '出发',
+      );
+      expect(adapter.requests, isEmpty);
+      await tester.tap(find.byTooltip('聊天信息'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('尚无回复角色'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '检视上下文'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await container
+            .read(providersProvider.notifier)
+            .setKey('builtin_deepseek', 'test-secret-key');
+        await container
+            .read(settingsProvider.notifier)
+            .setModel(
+              ModelPurpose.chat,
+              ModelRef(
+                providerId: 'builtin_deepseek',
+                modelId: 'deepseek-flash',
+              ),
+            );
+      });
+      await tester.tap(find.byKey(const ValueKey('choose-group-speaker')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('speak-as-role')));
+      await waitFor(
+        tester,
+        () =>
+            container.read(chatProvider(id)).asData?.value?.messages.length ==
+            2,
+      );
+      expect(
+        (container.read(chatProvider(id)).requireValue!.messages.last.sender
+                as CharacterSender)
+            .characterId,
+        'role',
+      );
+      expect(adapter.requests, hasLength(1));
+      await tester.enterText(input(), '继续');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () =>
+            container.read(chatProvider(id)).requireValue!.messages.length ==
+                3 &&
+            !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+      );
+      final saved = container.read(chatProvider(id)).requireValue!;
+      expect(saved.targetCharacterId, 'role');
+      expect(adapter.requests, hasLength(1));
+      await tester.tap(
+        find.byKey(ValueKey('message-${saved.messages.last.id}')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('重新生成回复'), findsNothing);
+      await tester.tap(find.byTooltip('聊天信息'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('检视上下文'));
+      await waitFor(
+        tester,
+        () =>
+            find.byType(ChatContextPage).evaluate().isNotEmpty &&
+            find.textContaining('旅行中的群聊').evaluate().isNotEmpty,
+      );
+      expect(adapter.requests, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'group management starts a conversation and sidebar reopens deleted-group history',
+    (tester) async {
+      final group =
+          (await tester.runAsync(
+            () => container
+                .read(chatGroupsProvider.notifier)
+                .create('旅行群', memberCharacterIds: ['role']),
+          ))!;
+      await launch(tester, app: true);
+      await tester.tap(find.byTooltip('打开导航菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-groups')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('open-group-chat-${group.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-group-conversation')));
+      await tester.pumpAndSettle();
+      expect(find.text('旅行群'), findsOneWidget);
+      expect(container.read(conversationsProvider).requireValue.items, isEmpty);
+      await tester.enterText(input(), '保留的群聊历史');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () =>
+            container
+                .read(conversationsProvider)
+                .requireValue
+                .items
+                .isNotEmpty &&
+            !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+      );
+      final id =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      await tester.tap(find.byTooltip('打开导航菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('toggle-group-${group.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('new-group-${group.id}')));
+      await tester.pumpAndSettle();
+      expect(find.byType(MessageBubble), findsNothing);
+      expect(tester.widget<ChatPage>(find.byType(ChatPage)).groupId, group.id);
+      await tester.enterText(input(), '同群的新会话');
+      await tester.pump();
+      await tester.tap(send());
+      await waitFor(
+        tester,
+        () =>
+            container.read(conversationsProvider).requireValue.items.length ==
+                2 &&
+            !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+      );
+      final newId =
+          container
+              .read(conversationsProvider)
+              .requireValue
+              .items
+              .firstWhere((item) => item.id != id)
+              .id;
+      final created =
+          (await tester.runAsync(() => repository.get(newId)))!
+              as GroupConversation;
+      expect(created.groupId, group.id);
+      expect(created.messages.single.content, '同群的新会话');
+      await tester.runAsync(
+        () => container.read(chatGroupsProvider.notifier).delete(group.id),
+      );
+      await tester.tap(find.byTooltip('打开导航菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-chat')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开导航菜单'));
+      await tester.pumpAndSettle();
+      if (find.byKey(ValueKey('open-conversation-$id')).evaluate().isEmpty) {
+        await tester.tap(find.byKey(ValueKey('toggle-group-${group.id}')));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(ValueKey('new-group-${group.id}')))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(ValueKey('open-conversation-$id')));
+      await waitFor(
+        tester,
+        () => find.byType(MessageBubble).evaluate().isNotEmpty,
+      );
+      expect(find.text('保留的群聊历史'), findsOneWidget);
+      expect(
+        tester.widget<ChatComposer>(find.byType(ChatComposer)).enabled,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
   );
 
   testWidgets(
@@ -586,6 +819,8 @@ void main() {
       await tester.enterText(input(), '请看图片');
       await tester.tap(find.byKey(const ValueKey('add-chat-images')));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('从相册上传'));
+      await tester.pumpAndSettle();
       await tester.tap(send());
       await waitFor(
         tester,
@@ -619,6 +854,8 @@ void main() {
       await launch(tester);
       await tester.tap(find.byKey(const ValueKey('add-chat-images')));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('从相册上传'));
+      await tester.pumpAndSettle();
       await tester.tap(send());
       await waitFor(
         tester,
@@ -650,6 +887,122 @@ void main() {
       expect(find.byTooltip('移除图片 1'), findsNothing);
       expect(find.byType(ImageAttachments), findsWidgets);
       expect(tester.widget<IconButton>(send()).onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'workspace text expands with its relative path and cancellation keeps the draft',
+    (tester) async {
+      await tester.runAsync(() async {
+        final workspace = await container.read(
+          workspaceRepositoryProvider.future,
+        );
+        await workspace.createDirectory('小说');
+        await workspace.saveText('小说/第一章.md', '第一章正文');
+      });
+      await launch(tester);
+      await tester.enterText(input(), '请润色');
+      await tester.tap(find.byTooltip('添加附件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从工作空间上传'));
+      await waitFor(
+        tester,
+        () => find.byKey(const ValueKey('小说')).evaluate().isNotEmpty,
+      );
+      expect(find.byTooltip('新建或上传'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('小说')));
+      await waitFor(
+        tester,
+        () => find.byKey(const ValueKey('小说/第一章.md')).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byKey(const ValueKey('小说/第一章.md')));
+      await waitFor(
+        tester,
+        () => tester
+            .widget<TextField>(input())
+            .controller!
+            .text
+            .contains('第一章正文'),
+      );
+      final text = tester.widget<TextField>(input()).controller!.text;
+      expect(text, startsWith('请润色'));
+      expect(text, contains('小说/第一章.md'));
+      expect(
+        await tester.runAsync(
+          () => Directory('${directory.path}/attachments/messages').exists(),
+        ),
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('添加附件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从工作空间上传'));
+      await waitFor(
+        tester,
+        () => container.read(workspaceDirectoryProvider('.')).hasValue,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input()).controller!.text, text);
+      expect(container.read(conversationsProvider).requireValue.items, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'workspace image selection sends a pure image without an attachment copy',
+    (tester) async {
+      await tester.runAsync(() async {
+        final workspace = await container.read(
+          workspaceRepositoryProvider.future,
+        );
+        await workspace.upload('封面.png', testPng);
+        await container
+            .read(providersProvider.notifier)
+            .setKey('builtin_deepseek', 'key');
+        await container
+            .read(settingsProvider.notifier)
+            .setModel(
+              ModelPurpose.chat,
+              ModelRef(
+                providerId: 'builtin_deepseek',
+                modelId: 'deepseek-flash',
+              ),
+            );
+      });
+      await launch(tester);
+      await tester.tap(find.byTooltip('添加附件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从工作空间上传'));
+      await waitFor(
+        tester,
+        () => find.byKey(const ValueKey('封面.png')).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byKey(const ValueKey('封面.png')));
+      await waitFor(
+        tester,
+        () => find.byTooltip('移除图片 1').evaluate().isNotEmpty,
+      );
+      expect(tester.widget<TextField>(input()).controller!.text, isEmpty);
+      await tester.tap(send());
+      await waitFor(tester, () => adapter.requests.isNotEmpty);
+      final id =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      await waitFor(
+        tester,
+        () => !container.read(chatReplyProvider(id)).running,
+      );
+      final saved = await tester.runAsync(() => repository.get(id));
+      expect(saved!.messages.first.attachmentIds, [
+        ImageReference.workspace('封面.png'),
+      ]);
+      expect(find.byTooltip('移除图片 1'), findsNothing);
+      expect(
+        await tester.runAsync(
+          () => Directory('${directory.path}/attachments/messages').exists(),
+        ),
+        isFalse,
+      );
+      expect(find.byType(ImageAttachments), findsWidgets);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1278,6 +1631,8 @@ void main() {
       );
       await launch(tester, app: true);
       await tester.tap(find.byTooltip('打开导航菜单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('toggle-roleplay-role')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(ValueKey('open-conversation-${conversation.id}')),

@@ -211,10 +211,10 @@ void main() {
         api.ChatRole.assistant,
         api.ChatRole.user,
         api.ChatRole.user,
+        api.ChatRole.system,
       ]);
-      expect(forA[4].text, contains('选中回答'));
-      expect(forA[4].text, contains('| a]'));
-      expect(forA[5].text, contains('| b]'));
+      expect(forA[4].text, '选中回答');
+      expect(forA[5].text, startsWith('[同名·2]\n'));
       final forB = buildChatContext(
         group: ChatGroup(
           id: 'group-definition',
@@ -226,7 +226,9 @@ void main() {
         replyCharacterId: 'b',
       );
       expect(forB[4].role, api.ChatRole.user);
+      expect(forB[4].text, '[同名·1]\n选中回答');
       expect(forB[5].role, api.ChatRole.assistant);
+      expect(forB[5].text, 'b-msg');
       final retry = buildChatContext(
         group: ChatGroup(
           id: 'group-definition',
@@ -237,11 +239,11 @@ void main() {
         characters: _characters,
         regenerateMessageId: 'b-msg',
       );
-      expect(retry, hasLength(5));
-      expect(retry.last.text, contains('选中回答'));
+      expect(retry, hasLength(6));
+      expect(retry[4].text, contains('选中回答'));
       expect(retry[1].text, contains('角色设定'));
       expect(
-        () => buildChatContext(
+        buildChatContext(
           group: ChatGroup(
             id: 'group-definition',
             name: '群',
@@ -249,8 +251,8 @@ void main() {
           ),
           conversation: group,
           characters: _characters,
-        ),
-        throwsArgumentError,
+        ).map((m) => m.toJson()),
+        forB.map((m) => m.toJson()),
       );
       expect(
         () => buildChatContext(
@@ -529,7 +531,7 @@ void main() {
           characters: {'a': _characters['a']!},
           replyCharacterId: 'a',
         );
-        expect(context.last.text, contains('角色已删除 b'));
+        expect(context.map((m) => m.text), contains(startsWith('[角色已删除]\n')));
         await CharacterRepository(store).delete('a');
         await expectLater(
           chat.addCharacterMessage('a', '已删除'),

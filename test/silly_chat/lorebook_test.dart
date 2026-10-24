@@ -179,13 +179,13 @@ void main() {
         result.lorebookSources['shared'],
         LorebookActivationSource.values.toSet(),
       );
-      expect(result.messages.skip(1).map((m) => m.text), [
+      expect(result.messages.skip(1).take(4).map((m) => m.text), [
         'global',
         'shared',
         'a-only',
         'chat',
-        '用户名称：我\n用户简介：',
       ]);
+      expect(result.messages.map((m) => m.text), isNot(contains('b-only')));
       expect(
         () => result.lorebookSources['shared']!.clear(),
         throwsUnsupportedError,
@@ -573,13 +573,13 @@ void main() {
         );
         final presets = PresetRepository(store);
         expect(
-          (await presets.get(CharacterKind.assistant)).entries.map((e) => e.id),
+          (await presets.get(PresetKind.assistant)).entries.map((e) => e.id),
           ['custom', 'h'],
         );
-        await presets.save(Preset.builtIn(CharacterKind.assistant));
+        await presets.save(Preset.builtIn(PresetKind.assistant));
         expect(
           (await presets.get(
-            CharacterKind.assistant,
+            PresetKind.assistant,
           )).entries.whereType<LorebookSlotPromptEntry>(),
           hasLength(2),
         );

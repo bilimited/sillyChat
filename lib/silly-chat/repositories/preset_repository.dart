@@ -3,18 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'entity_repository.dart';
 import '../storage/json_file_store.dart';
 import '../models/preset.dart';
-import '../models/character.dart';
 
 final presetRepositoryProvider = FutureProvider<PresetRepository>((ref) async {
   return PresetRepository(await ref.watch(jsonFileStoreProvider.future));
 });
 
-/// 只读取两个固定预设；未编辑时使用内置内容，不扫描历史自定义文件。
+/// 按用途读取固定预设；未编辑时使用内置内容，不扫描历史自定义文件。
 class PresetRepository {
   PresetRepository(this.store);
   final JsonFileStore store;
 
-  Future<Preset> get(CharacterKind kind) async {
+  Future<Preset> get(PresetKind kind) async {
     final defaults = Preset.builtIn(kind);
     final json = await store.read(
       'presets',
@@ -40,7 +39,7 @@ class PresetRepository {
   Future<EntityCollection<Preset>> list() async {
     final items = <Preset>[];
     final issues = <EntityLoadIssue>[];
-    for (final kind in CharacterKind.values) {
+    for (final kind in PresetKind.values) {
       try {
         items.add(await get(kind));
       } catch (error, stack) {
@@ -52,10 +51,10 @@ class PresetRepository {
 
   Future<void> save(Preset preset) {
     final kind =
-        CharacterKind.values
+        PresetKind.values
             .where((kind) => Preset.builtIn(kind).id == preset.id)
             .firstOrNull;
-    if (kind == null) throw const FormatException('只能保存两个内置预设');
+    if (kind == null) throw const FormatException('只能保存内置预设');
     return store.write(
       'presets',
       preset.id,

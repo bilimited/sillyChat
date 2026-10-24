@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_config.dart';
 import '../../models/app_settings.dart';
 import '../../models/provider_profile.dart';
-import '../../models/character.dart';
+import '../../models/preset.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import 'provider_list_page.dart';
@@ -76,13 +76,11 @@ class SettingsPage extends ConsumerWidget {
                       ),
                 ),
                 const Divider(),
-                for (final kind in CharacterKind.values)
+                for (final kind in PresetKind.values)
                   ListTile(
                     key: ValueKey('edit-preset-${kind.name}'),
                     leading: const Icon(Icons.tune_rounded),
-                    title: Text(
-                      kind == CharacterKind.assistant ? '助手预设' : '完整角色预设',
-                    ),
+                    title: Text(kind.label),
                     subtitle: const Text('编辑提示词条目、顺序与开关'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap:

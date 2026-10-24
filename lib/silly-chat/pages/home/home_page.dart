@@ -24,16 +24,31 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   String? _characterId;
+  String? _groupId;
   String? _conversationId;
   int _window = 0;
 
-  void _select({String? characterId, String? conversationId}) {
+  void _select({String? characterId, String? conversationId, String? groupId}) {
     _scaffoldKey.currentState?.closeDrawer();
     setState(() {
       _characterId = characterId;
+      _groupId = groupId;
       _conversationId = conversationId;
       _window++;
     });
+  }
+
+  Future<void> _openGroups() async {
+    _scaffoldKey.currentState?.closeDrawer();
+    final selected = await Navigator.of(context).push<GroupChatSelection>(
+      MaterialPageRoute(builder: (_) => const GroupListPage()),
+    );
+    if (mounted && selected != null) {
+      _select(
+        groupId: selected.groupId,
+        conversationId: selected.conversationId,
+      );
+    }
   }
 
   Future<void> _openCharacters() async {
@@ -65,12 +80,7 @@ class _HomePageState extends State<HomePage> {
     drawer: AppSidebar(
       onNewChat: () => _select(),
       onOpenCharacters: _openCharacters,
-      onOpenGroups: () {
-        _scaffoldKey.currentState?.closeDrawer();
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const GroupListPage()));
-      },
+      onOpenGroups: _openGroups,
       onOpenSettings: _openSettings,
       userRoleButton: Consumer(
         builder: (context, ref, _) {
@@ -105,11 +115,14 @@ class _HomePageState extends State<HomePage> {
       history: ConversationHistory(
         selectedId: _conversationId,
         onSelected: (id) => _select(conversationId: id),
+        onNewCharacterChat: (id) => _select(characterId: id),
+        onNewGroupChat: (id) => _select(groupId: id),
       ),
     ),
     body: ChatPage(
       key: ValueKey(_window),
       characterId: _characterId,
+      groupId: _groupId,
       conversationId: _conversationId,
       onOpenNavigation: () => _scaffoldKey.currentState?.openDrawer(),
       onChooseCharacter: _openCharacters,

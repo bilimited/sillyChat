@@ -34,6 +34,7 @@ class AttachmentRepository {
     Uint8List bytes, {
     required String name,
     required AttachmentPurpose purpose,
+    String? workspacePath,
   }) async {
     final mime = await _validateImage(bytes);
     return ImageDraft(
@@ -46,6 +47,7 @@ class AttachmentRepository {
         createdAt: DateTime.now(),
       ),
       bytes,
+      workspacePath: workspacePath,
     );
   }
 
@@ -136,6 +138,9 @@ class AttachmentRepository {
   }
 
   Future<void> save(ImageDraft draft) async {
+    if (draft.workspacePath != null) {
+      throw const FormatException('创作空间图片应保留路径引用，不能复制为附件');
+    }
     if (await _validateImage(draft.bytes) != draft.attachment.mimeType) {
       throw const FormatException('附件格式与图片不匹配');
     }

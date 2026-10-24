@@ -170,10 +170,10 @@ void main() {
         replyCharacterId: 'a',
         now: time,
       );
-      expect(context[0].text, contains('只以 甲'));
+      expect(context.last.text, contains('只以 甲'));
       expect(context[1].text, contains('简介'));
-      expect(context[2].text, '乙（b）：朋友');
-      expect(context.last.text, contains('[我 | ${UserSender.selfId}]'));
+      expect(context[2].text, '乙：朋友');
+      expect(context.map((m) => m.text), contains(contains('[我]')));
     },
   );
 
@@ -216,7 +216,7 @@ void main() {
     },
   );
 
-  group('two writable builtins', () {
+  group('three writable builtins', () {
     late Directory directory;
     late JsonFileStore store;
     late ProviderContainer container;
@@ -236,7 +236,7 @@ void main() {
     });
 
     test(
-      'only the two fixed presets are exposed and other files are retained',
+      'only the three fixed presets are exposed and other files are retained',
       () async {
         await store.write('presets', 'old_custom', {
           'id': 'old_custom',
@@ -247,6 +247,7 @@ void main() {
         expect(snapshot.items.map((p) => p.id), [
           'builtin_assistant',
           'builtin_roleplay',
+          'builtin_group',
         ]);
         expect(snapshot.issues, isEmpty);
         expect(await store.ids('presets'), ['old_custom']);
@@ -265,8 +266,8 @@ void main() {
       'save and reset affect only their fixed preset and persist across reloads',
       () async {
         final notifier = container.read(presetsProvider.notifier);
-        final assistantDefault = Preset.builtIn(CharacterKind.assistant);
-        final roleplayDefault = Preset.builtIn(CharacterKind.roleplay);
+        final assistantDefault = Preset.builtIn(PresetKind.assistant);
+        final roleplayDefault = Preset.builtIn(PresetKind.roleplay);
         final editedAssistant = assistantDefault.copyWith(
           entries: const [
             TextPromptEntry(id: 'a', name: '助手修改', content: '修改助手'),
@@ -282,21 +283,21 @@ void main() {
           notifier.save(editedRoleplay),
         ]);
         expect(
-          (await notifier.resolve(CharacterKind.assistant)).toJson(),
+          (await notifier.resolve(PresetKind.assistant)).toJson(),
           editedAssistant.toJson(),
         );
         expect(
-          (await notifier.resolve(CharacterKind.roleplay)).toJson(),
+          (await notifier.resolve(PresetKind.roleplay)).toJson(),
           editedRoleplay.toJson(),
         );
-        await notifier.reset(CharacterKind.assistant);
+        await notifier.reset(PresetKind.assistant);
         final restarted = PresetRepository(JsonFileStore(directory));
         expect(
-          (await restarted.get(CharacterKind.assistant)).toJson(),
+          (await restarted.get(PresetKind.assistant)).toJson(),
           assistantDefault.toJson(),
         );
         expect(
-          (await restarted.get(CharacterKind.roleplay)).toJson(),
+          (await restarted.get(PresetKind.roleplay)).toJson(),
           editedRoleplay.toJson(),
         );
         expect(
@@ -325,36 +326,72 @@ void main() {
         final original = await file.readAsString();
         final notifier = container.read(presetsProvider.notifier);
         final snapshot = await container.read(presetsProvider.future);
-        expect(snapshot.items.single.id, 'builtin_roleplay');
+        expect(
+          snapshot.items.map((p) => p.id),
+          unorderedEquals(['builtin_roleplay', 'builtin_group']),
+        );
         expect(snapshot.issues.single.id, 'builtin_assistant');
         await expectLater(
-          notifier.resolve(CharacterKind.assistant),
+          notifier.resolve(PresetKind.assistant),
           throwsStateError,
         );
         expect(
-          (await notifier.resolve(CharacterKind.roleplay)).id,
+          (await notifier.resolve(PresetKind.roleplay)).id,
           'builtin_roleplay',
         );
         expect(await file.readAsString(), original);
-        await notifier.reset(CharacterKind.assistant);
+        await notifier.reset(PresetKind.assistant);
         expect(
-          (await notifier.resolve(CharacterKind.assistant)).toJson(),
-          Preset.builtIn(CharacterKind.assistant).toJson(),
+          (await notifier.resolve(PresetKind.assistant)).toJson(),
+          Preset.builtIn(PresetKind.assistant).toJson(),
         );
         expect(jsonDecode(await file.readAsString())['schemaVersion'], 3);
       },
     );
 
     test(
+      'group preset edits and reset persist independently of character presets',
+      () async {
+        final notifier = container.read(presetsProvider.notifier);
+        final defaults = Preset.builtIn(PresetKind.group);
+        final edited = defaults.copyWith(
+          entries: const [
+            TextPromptEntry(
+              id: 'group-only',
+              name: '群规则',
+              content: '{{group_prompt}} / {{char_id}}',
+            ),
+            HistoryPromptEntry(id: 'history', name: '历史'),
+          ],
+        );
+        await notifier.save(edited);
+        final repository = PresetRepository(store);
+        expect(
+          (await repository.get(PresetKind.group)).toJson(),
+          edited.toJson(),
+        );
+        expect(
+          (await repository.get(PresetKind.roleplay)).toJson(),
+          Preset.builtIn(PresetKind.roleplay).toJson(),
+        );
+        await notifier.reset(PresetKind.group);
+        expect(
+          (await repository.get(PresetKind.group)).toJson(),
+          defaults.toJson(),
+        );
+      },
+    );
+
+    test(
       'known v1 builtin migrates only on save and rejects unknown legacy fields',
       () async {
-        final defaults = Preset.builtIn(CharacterKind.assistant);
+        final defaults = Preset.builtIn(PresetKind.assistant);
         await store.write('presets', defaults.id, {
           'id': defaults.id,
           'name': defaults.name,
         });
         final repository = PresetRepository(store);
-        final migrated = await repository.get(CharacterKind.assistant);
+        final migrated = await repository.get(PresetKind.assistant);
         expect(migrated.entries, hasLength(4));
         expect((await store.read('presets', defaults.id))!['schemaVersion'], 1);
         await repository.save(migrated);

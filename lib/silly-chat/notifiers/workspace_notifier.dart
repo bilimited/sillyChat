@@ -18,6 +18,14 @@ final workspaceDirectoryProvider = FutureProvider.autoDispose
           .then((repository) => repository.list(path));
     });
 
+final workspaceFileProvider = FutureProvider.autoDispose
+    .family<WorkspaceFile, String>((ref, path) {
+      ref.watch(workspaceProvider);
+      return ref
+          .watch(workspaceRepositoryProvider.future)
+          .then((repository) => repository.readFile(path));
+    });
+
 class WorkspaceNotifier extends Notifier<int> {
   @override
   int build() => 0;

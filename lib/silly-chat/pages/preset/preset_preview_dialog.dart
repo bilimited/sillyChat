@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/character.dart';
 import '../../models/conversation.dart';
+import '../../models/chat_group.dart';
+import '../../notifiers/chat_group_notifier.dart';
 import '../../models/preset.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../notifiers/chat_context.dart';
@@ -31,6 +33,7 @@ class PresetPreviewDialog extends ConsumerStatefulWidget {
 class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
   late String? _characterId = widget.characterId;
   late String? _conversationId = widget.conversationId;
+  String? _groupId;
   final _time = DateTime.now();
   Object? _previewKey;
   Future<ChatContextResult>? _preview;
@@ -51,18 +54,33 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
             ? null
             : ref.watch(chatProvider(_conversationId!));
     final conversation = snapshot?.asData?.value;
+    final isGroupPreset =
+        widget.preset.id == Preset.builtIn(PresetKind.group).id;
+    final groups =
+        isGroupPreset || conversation is GroupConversation
+            ? ref.watch(chatGroupsProvider)
+            : null;
+    final groupItems = groups?.asData?.value.items ?? <ChatGroup>[];
+    final groupId =
+        conversation is GroupConversation
+            ? conversation.groupId
+            : _groupId ?? groupItems.firstOrNull?.id;
+    final group = groupItems.where((g) => g.id == groupId).firstOrNull;
     final candidates =
         byId.values
             .where(
               (c) =>
                   !c.isUser &&
-                  (conversation == null ||
-                      conversation.characterIds.contains(c.id)),
+                  (conversation is GroupConversation ||
+                          (conversation == null && isGroupPreset)
+                      ? group?.memberCharacterIds.contains(c.id) == true
+                      : conversation == null ||
+                          conversation.characterIds.contains(c.id)),
             )
             .toList();
     final targetId =
-        conversation is DirectConversation
-            ? conversation.characterId
+        conversation != null
+            ? conversation.targetCharacterId
             : candidates.any((c) => c.id == _characterId)
             ? _characterId
             : candidates.firstOrNull?.id;
@@ -79,22 +97,30 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
         user.isLoading ||
         snapshot?.isLoading == true ||
         lorebooks.isLoading ||
-        settings.isLoading) {
+        settings.isLoading ||
+        groups?.isLoading == true) {
       preview = const Center(child: CircularProgressIndicator());
     } else if (characters.hasError ||
         user.hasError ||
         snapshot?.hasError == true ||
         lorebooks.hasError ||
-        settings.hasError) {
+        settings.hasError ||
+        groups?.hasError == true) {
       preview = const Center(child: Text('预览数据无法读取，请关闭后重试；原文件已保留。'));
     } else if (_conversationId != null && conversation == null) {
       preview = const Center(child: Text('所选会话已不存在，请重新选择。'));
+    } else if ((conversation is GroupConversation || isGroupPreset) &&
+        group == null) {
+      preview = const Center(child: Text('请选择可用群聊，群聊定义缺失时无法预览。'));
+    } else if (conversation is GroupConversation && targetId == null) {
+      preview = const Center(child: Text('尚无回复角色，请先指定群成员发言。'));
     } else if (!byId.containsKey(targetId)) {
       preview = const Center(child: Text('请选择可用角色；缺失的回复角色无法预览。'));
     } else {
       try {
         final key = (
           conversation,
+          group,
           targetId,
           widget.preset,
           characters.requireValue,
@@ -108,13 +134,22 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
           _preview = buildLorebookChatContext(
             conversation:
                 conversation ??
-                DirectConversation(
-                  id: 'preview',
-                  name: '预览',
-                  characterId: targetId!,
-                  createdAt: _time,
-                  updatedAt: _time,
-                ),
+                (isGroupPreset
+                    ? GroupConversation(
+                      id: 'preview',
+                      name: group!.name,
+                      groupId: group.id,
+                      createdAt: _time,
+                      updatedAt: _time,
+                    )
+                    : DirectConversation(
+                      id: 'preview',
+                      name: '预览',
+                      characterId: targetId!,
+                      createdAt: _time,
+                      updatedAt: _time,
+                    )),
+            group: group,
             characters: byId,
             userCharacter: user.requireValue,
             replyCharacterId: targetId,
@@ -183,7 +218,10 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
         preview = Center(child: Text('预览失败：$error'));
       }
     }
-    final options = summaries.asData?.value.items ?? <ConversationSummary>[];
+    final options =
+        (summaries.asData?.value.items ?? <ConversationSummary>[])
+            .where((c) => (c.mode == ConversationMode.group) == isGroupPreset)
+            .toList();
     return Dialog(
       child: SizedBox(
         width: 720,
@@ -227,6 +265,21 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
                         setState(() => _conversationId = id == '' ? null : id),
               ),
               if (summaries.hasError) const Text('会话列表读取失败，当前会话仍可预览'),
+              if (isGroupPreset && conversation == null)
+                DropdownButtonFormField<String>(
+                  key: ValueKey('preview-group-$groupId'),
+                  initialValue: group?.id,
+                  decoration: const InputDecoration(labelText: '群聊'),
+                  items: [
+                    for (final item in groupItems)
+                      DropdownMenuItem(value: item.id, child: Text(item.name)),
+                  ],
+                  onChanged:
+                      (id) => setState(() {
+                        _groupId = id;
+                        _characterId = null;
+                      }),
+                ),
               DropdownButtonFormField<String>(
                 key: ValueKey('preview-character-$targetId'),
                 initialValue:
@@ -244,7 +297,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
                     ),
                 ],
                 onChanged:
-                    conversation is DirectConversation
+                    conversation != null
                         ? null
                         : (id) => setState(() => _characterId = id),
               ),

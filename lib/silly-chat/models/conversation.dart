@@ -33,6 +33,7 @@ sealed class Conversation extends NamedEntity {
 
   ConversationMode get mode;
   List<String> get characterIds;
+  String? get targetCharacterId;
 
   Conversation copyWith({
     String? name,
@@ -105,6 +106,9 @@ final class DirectConversation extends Conversation {
   final String characterId;
 
   @override
+  String get targetCharacterId => characterId;
+
+  @override
   ConversationMode get mode => ConversationMode.direct;
   @override
   List<String> get characterIds => List.unmodifiable([characterId]);
@@ -147,6 +151,17 @@ final class GroupConversation extends Conversation {
   }
 
   final String groupId;
+
+  /// 展示和上下文默认沿用当前路径最近的角色身份，不保存独立目标。
+  @override
+  String? get targetCharacterId {
+    for (final message in messages.reversed) {
+      if (message.sender case CharacterSender(:final characterId)) {
+        return characterId;
+      }
+    }
+    return null;
+  }
 
   @override
   ConversationMode get mode => ConversationMode.group;

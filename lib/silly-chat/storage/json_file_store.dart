@@ -143,6 +143,30 @@ class JsonFileStore {
     });
   }
 
+  /// 仅用于损坏文件的诊断：不校验业务版本，不据此恢复或保存实体。
+  Future<({Map<String, dynamic>? data, DateTime? modifiedAt})> inspect(
+    String collection,
+    String id,
+  ) {
+    final key = _key(collection, id);
+    return _serial(key, () async {
+      final file = File(p.join(directory.path, key));
+      await _recover(file);
+      final stat = await file.stat();
+      if (stat.type == FileSystemEntityType.notFound) {
+        return (data: null, modifiedAt: null);
+      }
+      Map<String, dynamic>? data;
+      try {
+        final value = jsonDecode(await file.readAsString());
+        if (value is Map<String, dynamic>) data = value;
+      } on FormatException {
+        // JSON 本身损坏时仍展示可读取的文件时间。
+      }
+      return (data: data, modifiedAt: stat.modified.toUtc());
+    });
+  }
+
   Future<List<String>> ids(String collection) async {
     validateSegment(collection);
     final folder = Directory(p.join(directory.path, collection));

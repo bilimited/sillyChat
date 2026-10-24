@@ -1,10 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/attachment.dart';
-import '../repositories/attachment_repository.dart';
+import '../notifiers/chat_images.dart';
 
 /// 用同一个组件展示草稿和已保存图片，业务状态仍由调用方持有。
 class ImageAttachments extends StatelessWidget {
@@ -61,9 +59,7 @@ class _SavedImage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final image = ref.watch(
-      attachmentFileProvider((purpose: AttachmentPurpose.messages, id: id)),
-    );
+    final image = ref.watch(chatImageProvider(id));
     return image.when(
       loading:
           () => const SizedBox.square(
@@ -71,18 +67,21 @@ class _SavedImage extends ConsumerWidget {
             child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
           ),
       error:
-          (_, __) => const SizedBox.square(
-            dimension: 88,
-            child: Center(
-              child: Text('图片缺失\n或已损坏', textAlign: TextAlign.center),
+          (error, _) => Tooltip(
+            message: '$error',
+            child: const SizedBox.square(
+              dimension: 88,
+              child: Center(
+                child: Text('图片缺失\n或已损坏', textAlign: TextAlign.center),
+              ),
             ),
           ),
       data:
-          (file) => InkWell(
-            onTap: () => _showImage(context, file),
+          (draft) => InkWell(
+            onTap: () => _showImage(context, draft),
             child: _Thumbnail(
-              image: Image.file(
-                file,
+              image: Image.memory(
+                draft.bytes,
                 width: 88,
                 height: 88,
                 fit: BoxFit.cover,
@@ -98,14 +97,16 @@ class _SavedImage extends ConsumerWidget {
     );
   }
 
-  void _showImage(BuildContext context, File file) {
+  void _showImage(BuildContext context, ImageDraft draft) {
     showDialog<void>(
       context: context,
       builder:
           (context) => Dialog.fullscreen(
             child: Scaffold(
               appBar: AppBar(
-                title: const Text('查看图片'),
+                title: Text(
+                  draft.workspacePath ?? draft.attachment.originalName,
+                ),
                 leading: IconButton(
                   tooltip: '关闭图片',
                   onPressed: () => Navigator.of(context).pop(),
@@ -116,8 +117,8 @@ class _SavedImage extends ConsumerWidget {
                 child: InteractiveViewer(
                   minScale: .5,
                   maxScale: 5,
-                  child: Image.file(
-                    file,
+                  child: Image.memory(
+                    draft.bytes,
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => const Text('图片无法显示'),
                   ),

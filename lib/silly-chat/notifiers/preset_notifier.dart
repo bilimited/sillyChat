@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../repositories/entity_repository.dart';
 import '../models/preset.dart';
-import '../models/character.dart';
 import '../repositories/preset_repository.dart';
 
 final presetsProvider =
@@ -37,10 +36,10 @@ class PresetNotifier extends AsyncNotifier<EntityCollection<Preset>> {
 
   Future<void> save(Preset preset) =>
       _change((repository) => repository.save(preset));
-  Future<void> reset(CharacterKind kind) => save(Preset.builtIn(kind));
+  Future<void> reset(PresetKind kind) => save(Preset.builtIn(kind));
   Future<void> reload() => _change((_) async {});
 
-  Future<Preset> resolve(CharacterKind kind) async {
+  Future<Preset> resolve(PresetKind kind) async {
     final id = Preset.builtIn(kind).id;
     final snapshot = await future;
     for (final issue in snapshot.issues) {

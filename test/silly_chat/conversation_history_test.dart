@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/models/conversation.dart';
+import 'package:flutter_example/silly-chat/models/chat_group.dart';
 import 'package:flutter_example/silly-chat/models/message.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'package:flutter_example/silly-chat/repositories/entity_repository.dart';
 import 'package:flutter_example/silly-chat/repositories/conversation_repository.dart';
 import 'package:flutter_example/silly-chat/widgets/app_sidebar.dart';
 import 'package:flutter_example/silly-chat/widgets/character_avatar.dart';
 import 'package:flutter_example/silly-chat/widgets/conversation_history.dart';
+import 'package:flutter_example/silly-chat/widgets/group_avatar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,6 +50,13 @@ class _Conversations extends ConversationNotifier {
   Future<ConversationCatalog> build() async => ConversationCatalog(items);
 }
 
+class _Groups extends ChatGroupNotifier {
+  _Groups(this.items);
+  final List<ChatGroup> items;
+  @override
+  Future<EntityCollection<ChatGroup>> build() async => EntityCollection(items);
+}
+
 void main() {
   Future<void> launch(
     WidgetTester tester, {
@@ -54,6 +64,9 @@ void main() {
     required List<ConversationSummary> conversations,
     ValueChanged<String>? onSelected,
     String? selectedId,
+    List<ChatGroup> groups = const [],
+    ValueChanged<String>? onNewCharacterChat,
+    ValueChanged<String>? onNewGroupChat,
   }) async {
     tester.view.physicalSize = const Size(320, 568);
     tester.view.devicePixelRatio = 1;
@@ -63,6 +76,7 @@ void main() {
       ProviderScope(
         overrides: [
           charactersProvider.overrideWith(() => _Characters(characters)),
+          chatGroupsProvider.overrideWith(() => _Groups(groups)),
           conversationsProvider.overrideWith(
             () => _Conversations(conversations),
           ),
@@ -76,6 +90,8 @@ void main() {
               history: ConversationHistory(
                 selectedId: selectedId,
                 onSelected: onSelected ?? (_) {},
+                onNewCharacterChat: onNewCharacterChat,
+                onNewGroupChat: onNewGroupChat,
               ),
             ),
           ),
@@ -210,7 +226,7 @@ void main() {
       expect(selected, 'a6');
       await tester.drag(find.byType(TabBarView), const Offset(300, 0));
       await tester.pumpAndSettle();
-      expect(find.text('还没有角色会话'), findsOneWidget);
+      expect(find.text('还没有聊天会话'), findsOneWidget);
       await tester.drag(find.byType(TabBarView), const Offset(-300, 0));
       await tester.pumpAndSettle();
       await showAssistantItem(tester, expand);
@@ -240,6 +256,102 @@ void main() {
         delta: -100,
       );
       expect(find.byKey(const ValueKey('assistant-group-b')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'chat tab mixes groups and roles with stacked avatars and per-group new actions',
+    (tester) async {
+      String? newCharacter;
+      String? newGroup;
+      String? selected;
+      final group = ChatGroup(
+        id: 'role',
+        name: '同行者',
+        memberCharacterIds: ['role', 'assistant'],
+      );
+      final groupSummary = ConversationSummary.fromConversation(
+        GroupConversation(
+          id: 'group-chat',
+          name: '群聊会话',
+          groupId: group.id,
+          createdAt: _time,
+          updatedAt: _time,
+          messages: [_message('group-user', const UserSender(), '群聊问题')],
+        ),
+      );
+      await launch(
+        tester,
+        characters: [
+          RoleplayCharacter(id: 'role', name: '旅人'),
+          AssistantCharacter(id: 'assistant', name: '助手'),
+        ],
+        conversations: [
+          groupSummary,
+          _summary('role-chat', 'role'),
+          _summary('assistant-chat', 'assistant'),
+        ],
+        groups: [group],
+        onNewCharacterChat: (id) => newCharacter = id,
+        onNewGroupChat: (id) => newGroup = id,
+        onSelected: (id) => selected = id,
+      );
+      tester.view.physicalSize = const Size(320, 1000);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(Tab, '聊天'), findsOneWidget);
+      expect(find.widgetWithText(Tab, '群聊'), findsNothing);
+      final groupHeader = find.byKey(const ValueKey('group-group-role'));
+      final roleHeader = find.byKey(const ValueKey('roleplay-group-role'));
+      expect(
+        tester.getTopLeft(groupHeader).dy,
+        lessThan(tester.getTopLeft(roleHeader).dy),
+      );
+      final avatars = find.descendant(
+        of: groupHeader,
+        matching: find.byType(CharacterAvatar),
+      );
+      expect(avatars, findsNWidgets(2));
+      expect(tester.getSize(find.byType(GroupAvatar)), const Size(36, 36));
+      final first = tester.getRect(avatars.first);
+      final last = tester.getRect(avatars.last);
+      expect(first.overlaps(last), isTrue);
+      expect(find.byTooltip('新增'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('toggle-group-role')));
+      await tester.pumpAndSettle();
+      expect(tile('group-chat'), findsOneWidget);
+      expect(tester.widget<ListTile>(tile('group-chat')).subtitle, isNull);
+      expect(find.byTooltip('新增'), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('new-group-role')))
+            .icon,
+        isA<Icon>(),
+      );
+      await tester.tap(find.byKey(const ValueKey('new-group-role')));
+      expect(newGroup, 'role');
+      expect(newCharacter, isNull);
+      expect(selected, isNull);
+      await tester.tap(find.byKey(const ValueKey('toggle-roleplay-role')));
+      await tester.pumpAndSettle();
+      expect(tile('group-chat'), findsNothing);
+      expect(find.byKey(const ValueKey('new-group-role')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('new-roleplay-role')));
+      expect(newCharacter, 'role');
+      await tester.tap(find.widgetWithText(Tab, '助手'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('新增'), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey('toggle-assistant-assistant')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-assistant-assistant')));
+      expect(newCharacter, 'assistant');
+      await tester.tap(
+        find.byKey(const ValueKey('toggle-assistant-assistant')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('新增'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

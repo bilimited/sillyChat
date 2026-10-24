@@ -360,7 +360,7 @@ void main() {
       final repository = PresetRepository(store);
       final custom =
           removed.copyWith().toJson()
-            ..['id'] = Preset.builtIn(CharacterKind.roleplay).id;
+            ..['id'] = Preset.builtIn(PresetKind.roleplay).id;
       await store.write(
         'presets',
         custom['id'] as String,
@@ -368,11 +368,11 @@ void main() {
         schemaVersion: 3,
       );
       expect(
-        (await repository.get(CharacterKind.roleplay)).entries.map((e) => e.id),
+        (await repository.get(PresetKind.roleplay)).entries.map((e) => e.id),
         ['first'],
       );
       expect(
-        context(Preset.builtIn(CharacterKind.roleplay)).map((m) => m.text),
+        context(Preset.builtIn(PresetKind.roleplay)).map((m) => m.text),
         contains('用户名称：林舟\n用户简介：{{char}} 摄影师'),
       );
       expect(

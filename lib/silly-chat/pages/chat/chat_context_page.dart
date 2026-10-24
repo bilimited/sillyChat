@@ -10,7 +10,7 @@ import '../../notifiers/chat_notifier.dart';
 class ChatContextPage extends ConsumerWidget {
   const ChatContextPage({super.key, required this.conversation});
 
-  final DirectConversation conversation;
+  final Conversation conversation;
 
   Widget _image(String url) {
     final data = Uri.parse(url).data;

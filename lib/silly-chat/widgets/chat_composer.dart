@@ -15,9 +15,11 @@ class ChatComposer extends StatelessWidget {
     this.error,
     this.images = const [],
     this.onAddImages,
+    this.onAddWorkspaceFile,
     this.onRemoveImage,
     this.focusNode,
     this.references,
+    this.secondaryAction,
   });
 
   final TextEditingController controller;
@@ -27,9 +29,11 @@ class ChatComposer extends StatelessWidget {
   final String? error;
   final List<ImageDraft> images;
   final VoidCallback? onAddImages;
+  final VoidCallback? onAddWorkspaceFile;
   final ValueChanged<int>? onRemoveImage;
   final FocusNode? focusNode;
   final Widget? references;
+  final Widget? secondaryAction;
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +102,33 @@ class ChatComposer extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      if (onAddImages != null)
+                      if (onAddWorkspaceFile != null)
+                        PopupMenuButton<String>(
+                          key: const ValueKey('add-chat-images'),
+                          tooltip: '添加附件',
+                          enabled: enabled && !busy,
+                          icon: const Icon(Icons.add_photo_alternate_outlined),
+                          onSelected: (source) {
+                            if (source == 'gallery') {
+                              onAddImages?.call();
+                            } else {
+                              onAddWorkspaceFile!();
+                            }
+                          },
+                          itemBuilder:
+                              (_) => [
+                                if (onAddImages != null)
+                                  const PopupMenuItem(
+                                    value: 'gallery',
+                                    child: Text('从相册上传'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'workspace',
+                                  child: Text('从工作空间上传'),
+                                ),
+                              ],
+                        )
+                      else if (onAddImages != null)
                         IconButton(
                           key: const ValueKey('add-chat-images'),
                           tooltip: '添加图片',
@@ -129,6 +159,10 @@ class ChatComposer extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (secondaryAction != null) ...[
+                        secondaryAction!,
+                        const SizedBox(width: 4),
+                      ],
                       IconButton.filled(
                         key: const ValueKey('send-message'),
                         tooltip: busy ? '正在保存' : '发送消息（Ctrl+Enter）',

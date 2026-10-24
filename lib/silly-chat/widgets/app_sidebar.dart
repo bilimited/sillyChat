@@ -127,7 +127,7 @@ class AppSidebar extends StatelessWidget {
                           Expanded(
                             child: TabBarView(
                               children: [
-                                Center(child: Text('还没有角色会话')),
+                                Center(child: Text('还没有聊天会话')),
                                 Center(child: Text('还没有助手会话')),
                               ],
                             ),
