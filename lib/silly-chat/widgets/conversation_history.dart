@@ -25,7 +25,8 @@ class ConversationHistory extends ConsumerStatefulWidget {
 }
 
 class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
-  final _expandedAssistants = <String>{};
+  final _expandedGroups = <String>{};
+  final _collapsedGroups = <String>{};
 
   Future<void> _reload() async {
     try {
@@ -38,107 +39,96 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
     }
   }
 
-  Widget _roleplayList(
+  Widget _groupedList(
     Map<String, List<ConversationSummary>> groups,
-    Map<String, Character> characters,
-  ) {
-    if (groups.isEmpty) return const Center(child: Text('还没有角色会话'));
-    final latest = groups.values.map((items) => items.first).toList();
-    return ListView.builder(
-      key: const PageStorageKey('roleplay-history'),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: latest.length,
-      itemBuilder: (context, index) {
-        final item = latest[index];
-        final character = characters[item.characterIds.single];
-        return ListTile(
-          key: ValueKey('open-conversation-${item.id}'),
-          selected: widget.selectedId == item.id,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          leading: CharacterAvatar(character: character, radius: 18),
-          title: Text(
-            character?.name ?? item.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(
-            item.lastMessage ?? '暂无消息',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          onTap: () => widget.onSelected(item.id),
-        );
-      },
-    );
-  }
-
-  Widget _assistantList(
-    Map<String, List<ConversationSummary>> groups,
-    Map<String, Character> characters,
-  ) {
-    if (groups.isEmpty) return const Center(child: Text('还没有助手会话'));
+    Map<String, Character> characters, {
+    required String kind,
+    required String emptyLabel,
+  }) {
+    if (groups.isEmpty) return Center(child: Text(emptyLabel));
     return ListView(
-      key: const PageStorageKey('assistant-history'),
+      key: PageStorageKey('$kind-history'),
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         for (final MapEntry(key: id, value: items) in groups.entries) ...[
-          Padding(
-            key: ValueKey('assistant-group-$id'),
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: Row(
-              children: [
-                CharacterAvatar(character: characters[id], radius: 16),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    characters[id]!.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
-              ],
+          ListTile(
+            key: ValueKey('$kind-group-$id'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            minLeadingWidth: 40,
+            horizontalTitleGap: 16,
+            onTap: () => widget.onSelected(items.first.id),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: CharacterAvatar(character: characters[id], radius: 18),
+            title: Text(
+              characters[id]?.name ?? items.first.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              items.first.lastMessage ?? '暂无消息',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              key: ValueKey('toggle-$kind-$id'),
+              tooltip: _collapsedGroups.contains(id) ? '展开分组' : '收起分组',
+              icon: Icon(
+                _collapsedGroups.contains(id)
+                    ? Icons.expand_more_rounded
+                    : Icons.expand_less_rounded,
+              ),
+              onPressed:
+                  () => setState(() {
+                    if (!_collapsedGroups.add(id)) _collapsedGroups.remove(id);
+                  }),
             ),
           ),
-          for (final item in items.take(
-            _expandedAssistants.contains(id) ? items.length : 5,
-          ))
-            ListTile(
-              key: ValueKey('open-conversation-${item.id}'),
-              dense: true,
-              selected: widget.selectedId == item.id,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              title: Text(
-                item.firstUserMessage?.isNotEmpty == true
-                    ? item.firstUserMessage!
-                    : item.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => widget.onSelected(item.id),
-            ),
-          if (items.length > 5)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                key: ValueKey('expand-assistant-$id'),
-                onPressed:
-                    () => setState(() {
-                      if (!_expandedAssistants.add(id))
-                        _expandedAssistants.remove(id);
-                    }),
-                icon: Icon(
-                  _expandedAssistants.contains(id)
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
+          if (!_collapsedGroups.contains(id)) ...[
+            for (final item in items.take(
+              _expandedGroups.contains(id) ? items.length : 5,
+            ))
+              ListTile(
+                key: ValueKey('open-conversation-${item.id}'),
+                // 与分组标题的头像占位及文字间距对齐。
+                contentPadding: const EdgeInsetsDirectional.only(
+                  start: 72,
+                  end: 16,
                 ),
-                label: Text(_expandedAssistants.contains(id) ? '收起' : '展开显示'),
+                dense: true,
+                selected: widget.selectedId == item.id,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                title: Text(
+                  item.firstUserMessage?.isNotEmpty == true
+                      ? item.firstUserMessage!
+                      : item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => widget.onSelected(item.id),
               ),
-            ),
+            if (items.length > 5)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: ValueKey('expand-$kind-$id'),
+                  onPressed:
+                      () => setState(() {
+                        if (!_expandedGroups.add(id))
+                          _expandedGroups.remove(id);
+                      }),
+                  icon: Icon(
+                    _expandedGroups.contains(id)
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                  ),
+                  label: Text(_expandedGroups.contains(id) ? '收起' : '展开显示'),
+                ),
+              ),
+          ],
         ],
       ],
     );
@@ -188,8 +178,18 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
                   Expanded(
                     child: TabBarView(
                       children: [
-                        _roleplayList(roleplay, byId),
-                        _assistantList(assistants, byId),
+                        _groupedList(
+                          roleplay,
+                          byId,
+                          kind: 'roleplay',
+                          emptyLabel: '还没有角色会话',
+                        ),
+                        _groupedList(
+                          assistants,
+                          byId,
+                          kind: 'assistant',
+                          emptyLabel: '还没有助手会话',
+                        ),
                       ],
                     ),
                   ),
