@@ -11,6 +11,7 @@ class AppSidebar extends StatelessWidget {
     required this.onNewChat,
     required this.onOpenCharacters,
     this.history,
+    this.onOpenGroups,
     this.onOpenSettings,
     this.onOpenLorebooks,
     this.onOpenWorkspace,
@@ -20,6 +21,7 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback onNewChat;
   final VoidCallback onOpenCharacters;
   final Widget? history;
+  final VoidCallback? onOpenGroups;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenLorebooks;
   final VoidCallback? onOpenWorkspace;
@@ -84,10 +86,13 @@ class AppSidebar extends StatelessWidget {
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: onOpenCharacters,
                       ),
-                      const ListTile(
-                        enabled: false,
-                        leading: Icon(Icons.groups_outlined),
-                        title: Text('群聊'),
+                      ListTile(
+                        key: const ValueKey('open-groups'),
+                        enabled: onOpenGroups != null,
+                        onTap: onOpenGroups,
+                        leading: const Icon(Icons.groups_outlined),
+                        title: const Text('群聊'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
                       ),
                       ListTile(
                         key: const ValueKey('open-lorebooks'),

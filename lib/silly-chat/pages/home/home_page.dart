@@ -7,6 +7,7 @@ import '../character/user_character_list_page.dart';
 import '../../widgets/app_sidebar.dart';
 import '../../widgets/conversation_history.dart';
 import '../character/character_list_page.dart';
+import '../group/group_list_page.dart';
 import '../chat/chat_page.dart';
 import '../settings/settings_page.dart';
 import '../lorebook/lorebook_list_page.dart';
@@ -64,6 +65,12 @@ class _HomePageState extends State<HomePage> {
     drawer: AppSidebar(
       onNewChat: () => _select(),
       onOpenCharacters: _openCharacters,
+      onOpenGroups: () {
+        _scaffoldKey.currentState?.closeDrawer();
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const GroupListPage()));
+      },
       onOpenSettings: _openSettings,
       userRoleButton: Consumer(
         builder: (context, ref, _) {
