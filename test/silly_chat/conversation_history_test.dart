@@ -103,55 +103,63 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
-    'role groups include older conversations and collapse independently',
-    (tester) async {
-      String? selected;
-      await launch(
-        tester,
-        characters: [
-          RoleplayCharacter(id: 'r1', name: '同名角色'),
-          RoleplayCharacter(id: 'r2', name: '同名角色'),
-        ],
-        // 摘要状态的顺序契约为更新时间倒序。
-        conversations: [
-          _summary('latest', 'r1'),
-          _summary('other', 'r2'),
-          _summary('older', 'r1'),
-        ],
-        selectedId: 'latest',
-        onSelected: (id) => selected = id,
-      );
-      tester.view.physicalSize = const Size(320, 1000);
-      await tester.pumpAndSettle();
-      expect(find.text('最近会话'), findsNothing);
-      expect(tile('latest'), findsOneWidget);
-      expect(tile('other'), findsOneWidget);
-      expect(tile('older'), findsOneWidget);
-      final header = find.byKey(const ValueKey('roleplay-group-r1'));
-      final headerTitle = tester.widget<ListTile>(header).title!;
-      final itemTitle = tester.widget<ListTile>(tile('latest')).title!;
-      expect(
-        tester.getTopLeft(find.byWidget(itemTitle)).dx,
-        tester.getTopLeft(find.byWidget(headerTitle)).dx,
-      );
-      await tester.tap(find.byWidget(headerTitle));
-      expect(selected, 'latest');
-      selected = null;
-      await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r1')));
-      await tester.pumpAndSettle();
-      expect(selected, isNull);
-      expect(tile('latest'), findsNothing);
-      expect(tile('older'), findsNothing);
-      expect(tile('other'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r1')));
-      await tester.pumpAndSettle();
-      expect(tester.widget<ListTile>(tile('latest')).selected, isTrue);
-      await tester.tap(tile('latest'));
-      expect(selected, 'latest');
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('role groups open exclusively and keep header navigation', (
+    tester,
+  ) async {
+    String? selected;
+    await launch(
+      tester,
+      characters: [
+        RoleplayCharacter(id: 'r1', name: '同名角色'),
+        RoleplayCharacter(id: 'r2', name: '同名角色'),
+      ],
+      // 摘要状态的顺序契约为更新时间倒序。
+      conversations: [
+        _summary('latest', 'r1'),
+        _summary('other', 'r2'),
+        _summary('older', 'r1'),
+      ],
+      selectedId: 'latest',
+      onSelected: (id) => selected = id,
+    );
+    tester.view.physicalSize = const Size(320, 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('最近会话'), findsNothing);
+    expect(tile('latest'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r1')));
+    await tester.pumpAndSettle();
+    expect(tile('latest'), findsOneWidget);
+    expect(tile('other'), findsNothing);
+    expect(tile('older'), findsOneWidget);
+    final header = find.byKey(const ValueKey('roleplay-group-r1'));
+    final headerTitle = tester.widget<ListTile>(header).title!;
+    final itemTitle = tester.widget<ListTile>(tile('latest')).title!;
+    expect(
+      tester.getTopLeft(find.byWidget(itemTitle)).dx,
+      tester.getTopLeft(find.byWidget(headerTitle)).dx,
+    );
+    await tester.tap(find.byWidget(headerTitle));
+    expect(selected, 'latest');
+    selected = null;
+    await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r1')));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+    expect(tile('latest'), findsNothing);
+    expect(tile('older'), findsNothing);
+    expect(tile('other'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r1')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(tile('latest')).selected, isTrue);
+    await tester.tap(tile('latest'));
+    expect(selected, 'latest');
+    await tester.tap(find.byKey(const ValueKey('toggle-roleplay-r2')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+    expect(tile('latest'), findsNothing);
+    expect(tile('other'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'assistant groups limit to five, expand independently and keep titles',
@@ -172,6 +180,8 @@ void main() {
         onSelected: (id) => selected = id,
       );
       await tester.tap(find.widgetWithText(Tab, '助手'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('toggle-assistant-a')));
       await tester.pumpAndSettle();
       expect(find.text('问题 0 第二行'), findsOneWidget);
       final first = tester.widget<ListTile>(tile('a0'));
@@ -211,6 +221,13 @@ void main() {
       await tester.tap(expand);
       await tester.pumpAndSettle();
       expect(tile('a5'), findsNothing);
+      await showAssistantItem(
+        tester,
+        find.byKey(const ValueKey('toggle-assistant-b')),
+      );
+      await tester.tap(find.byKey(const ValueKey('toggle-assistant-b')));
+      await tester.pumpAndSettle();
+      expect(tile('a0'), findsNothing);
       await showAssistantItem(tester, tile('b0'));
       expect(
         (tester.widget<ListTile>(tile('b0')).title! as Text).data,

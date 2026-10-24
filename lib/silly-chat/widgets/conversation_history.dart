@@ -26,7 +26,8 @@ class ConversationHistory extends ConsumerStatefulWidget {
 
 class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
   final _expandedGroups = <String>{};
-  final _collapsedGroups = <String>{};
+  String? _openGroupId;
+  static const _transitionDuration = Duration(milliseconds: 220);
 
   Future<void> _reload() async {
     try {
@@ -61,74 +62,134 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
               borderRadius: BorderRadius.circular(14),
             ),
             leading: CharacterAvatar(character: characters[id], radius: 18),
-            title: Text(
-              characters[id]?.name ?? items.first.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              items.first.lastMessage ?? '暂无消息',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            minTileHeight: 68,
+            minVerticalPadding: 2,
+            titleTextStyle: Theme.of(context).textTheme.bodyLarge,
+            title: TweenAnimationBuilder<double>(
+              tween: Tween(end: _openGroupId == id ? 1 : 0),
+              duration: _transitionDuration,
+              curve: Curves.easeInOut,
+              builder:
+                  (context, progress, child) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        characters[id]?.name ?? items.first.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      ClipRect(
+                        child: Align(
+                          alignment: AlignmentDirectional.topStart,
+                          heightFactor: 1 - progress,
+                          child: Opacity(
+                            opacity: 1 - progress,
+                            child: ExcludeSemantics(
+                              excluding: _openGroupId == id,
+                              child: Text(
+                                items.first.lastMessage ?? '暂无消息',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.bodyMedium?.copyWith(
+                                  color:
+                                      Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
             ),
             trailing: IconButton(
               key: ValueKey('toggle-$kind-$id'),
-              tooltip: _collapsedGroups.contains(id) ? '展开分组' : '收起分组',
+              tooltip: _openGroupId == id ? '收起分组' : '展开分组',
               icon: Icon(
-                _collapsedGroups.contains(id)
-                    ? Icons.expand_more_rounded
-                    : Icons.expand_less_rounded,
+                _openGroupId == id
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
               ),
               onPressed:
                   () => setState(() {
-                    if (!_collapsedGroups.add(id)) _collapsedGroups.remove(id);
+                    _openGroupId = _openGroupId == id ? null : id;
                   }),
             ),
           ),
-          if (!_collapsedGroups.contains(id)) ...[
-            for (final item in items.take(
-              _expandedGroups.contains(id) ? items.length : 5,
-            ))
-              ListTile(
-                key: ValueKey('open-conversation-${item.id}'),
-                // 与分组标题的头像占位及文字间距对齐。
-                contentPadding: const EdgeInsetsDirectional.only(
-                  start: 72,
-                  end: 16,
-                ),
-                dense: true,
-                selected: widget.selectedId == item.id,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                title: Text(
-                  item.firstUserMessage?.isNotEmpty == true
-                      ? item.firstUserMessage!
-                      : item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () => widget.onSelected(item.id),
+          AnimatedSize(
+            duration: _transitionDuration,
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: double.infinity,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_openGroupId == id) ...[
+                    for (final item in items.take(
+                      _expandedGroups.contains(id) ? items.length : 5,
+                    ))
+                      ListTile(
+                        key: ValueKey('open-conversation-${item.id}'),
+                        // 与分组标题的头像占位及文字间距对齐。
+                        contentPadding: const EdgeInsetsDirectional.only(
+                          start: 72,
+                          end: 16,
+                        ),
+                        dense: true,
+                        minTileHeight: 40,
+                        minVerticalPadding: 0,
+                        titleTextStyle: Theme.of(context).textTheme.bodyLarge,
+                        selected: widget.selectedId == item.id,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        title: Text(
+                          item.firstUserMessage?.isNotEmpty == true
+                              ? item.firstUserMessage!
+                              : item.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => widget.onSelected(item.id),
+                      ),
+                    if (items.length > 5)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 72),
+                          child: TextButton.icon(
+                            key: ValueKey('expand-$kind-$id'),
+                            iconAlignment: IconAlignment.end,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                            ),
+                            onPressed:
+                                () => setState(() {
+                                  if (!_expandedGroups.add(id))
+                                    _expandedGroups.remove(id);
+                                }),
+                            icon: Icon(
+                              _expandedGroups.contains(id)
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                            ),
+                            label: Text(
+                              _expandedGroups.contains(id) ? '收起' : '展开显示',
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
               ),
-            if (items.length > 5)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  key: ValueKey('expand-$kind-$id'),
-                  onPressed:
-                      () => setState(() {
-                        if (!_expandedGroups.add(id))
-                          _expandedGroups.remove(id);
-                      }),
-                  icon: Icon(
-                    _expandedGroups.contains(id)
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                  ),
-                  label: Text(_expandedGroups.contains(id) ? '收起' : '展开显示'),
-                ),
-              ),
-          ],
+            ),
+          ),
         ],
       ],
     );
