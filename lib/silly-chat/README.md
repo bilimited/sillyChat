@@ -2,6 +2,8 @@
 
 新版实现与 `lib/chat-app/` 并存。API 模块参见 [api/README.md](api/README.md)。
 
+ComfyUI 第一阶段已支持在“设置 → ComfyUI”中保存服务地址及增删改工作流预设（名称、文生图/图生图类型、API 导出 JSON）。编辑采用本地草稿，保存等待落盘，离开时提示未保存修改；损坏工作流逐文件报告，原文件保留。数据分别存于 `comfy_workflows/<id>.json` 和 `settings/comfyui.json`，版本均为 1。尚未接入服务通信和 LLM 生成工具，分层边界及后续契约见 [ComfyUI 模块契约](api/comfyui/README.md)。
+
 ## 新版界面
 
 ```sh

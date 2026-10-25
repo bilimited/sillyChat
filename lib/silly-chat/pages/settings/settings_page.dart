@@ -10,6 +10,7 @@ import 'provider_list_page.dart';
 import 'model_picker_page.dart';
 import 'appearance_settings_page.dart';
 import '../preset/preset_editor_page.dart';
+import '../comfyui/comfy_settings_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, this.characterId, this.conversationId});
@@ -63,6 +64,14 @@ class SettingsPage extends ConsumerWidget {
                   subtitle: const Text('配置密钥、管理模型与测试连接'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => open(const ProviderListPage()),
+                ),
+                ListTile(
+                  key: const ValueKey('comfyui-settings'),
+                  leading: const Icon(Icons.image_outlined),
+                  title: const Text('ComfyUI'),
+                  subtitle: const Text('服务地址与工作流预设'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const ComfySettingsPage()),
                 ),
                 const Divider(),
                 ListTile(
