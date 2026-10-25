@@ -1,5 +1,6 @@
 import '../api/api_config.dart';
 import 'named_entity.dart';
+import 'appearance_settings.dart';
 
 enum AppThemeMode { system, light, dark }
 
@@ -25,6 +26,7 @@ class ModelRef {
 class AppSettings {
   AppSettings({
     this.themeMode = AppThemeMode.system,
+    this.appearance = const AppearanceSettings(),
     this.activeUserCharacterId,
     this.defaultModel,
     this.quickModel,
@@ -32,6 +34,7 @@ class AppSettings {
     Iterable<String> globalLorebookIds = const [],
   }) : globalLorebookIds = immutableIds(globalLorebookIds);
   final AppThemeMode themeMode;
+  final AppearanceSettings appearance;
   final String? activeUserCharacterId;
   final ModelRef? defaultModel;
   final ModelRef? quickModel;
@@ -45,6 +48,12 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
     activeUserCharacterId: json['activeUserCharacterId'] as String?,
     themeMode: AppThemeMode.values.byName(json['themeMode'] as String),
+    appearance:
+        json['appearance'] == null
+            ? const AppearanceSettings()
+            : AppearanceSettings.fromJson(
+              json['appearance'] as Map<String, dynamic>,
+            ),
     globalLorebookIds: (json['globalLorebookIds'] as List).cast<String>(),
     defaultModel:
         json['defaultModel'] == null
@@ -64,6 +73,7 @@ class AppSettings {
   Map<String, dynamic> toJson() => {
     'activeUserCharacterId': activeUserCharacterId,
     'themeMode': themeMode.name,
+    'appearance': appearance.toJson(),
     'defaultModel': defaultModel?.toJson(),
     'quickModel': quickModel?.toJson(),
     'network': network.toJson(),
@@ -73,6 +83,7 @@ class AppSettings {
   AppSettings copyWith({
     String? activeUserCharacterId,
     AppThemeMode? themeMode,
+    AppearanceSettings? appearance,
     ModelRef? defaultModel,
     ModelRef? quickModel,
     bool clearDefaultModel = false,
@@ -82,6 +93,7 @@ class AppSettings {
   }) => AppSettings(
     activeUserCharacterId: activeUserCharacterId ?? this.activeUserCharacterId,
     themeMode: themeMode ?? this.themeMode,
+    appearance: appearance ?? this.appearance,
     defaultModel: clearDefaultModel ? null : defaultModel ?? this.defaultModel,
     quickModel: clearQuickModel ? null : quickModel ?? this.quickModel,
     network: network ?? this.network,

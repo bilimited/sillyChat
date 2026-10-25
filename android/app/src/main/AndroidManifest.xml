@@ -9,7 +9,7 @@
     <application
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:label="SillyChat"
+        android:label="sillychat-next"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

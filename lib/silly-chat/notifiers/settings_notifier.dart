@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/app_settings.dart';
+import '../models/appearance_settings.dart';
 import '../api/api_config.dart';
 import '../repositories/settings_repository.dart';
 
@@ -31,6 +32,13 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
 
   Future<void> setThemeMode(AppThemeMode mode) =>
       _change((settings) => settings.copyWith(themeMode: mode));
+
+  Future<void> setAppearance(AppThemeMode mode, AppearanceSettings appearance) {
+    appearance.validate();
+    return _change(
+      (settings) => settings.copyWith(themeMode: mode, appearance: appearance),
+    );
+  }
 
   /// 用户角色的存在性由 CharacterNotifier 在同一个角色修改队列中校验。
   Future<void> setActiveUserCharacter(String id) =>

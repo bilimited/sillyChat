@@ -11,12 +11,12 @@ import '../models/workspace_path.dart';
 /// 一个应用实例共用一个队列；目录移动、文件读写和删除不会互相穿插。
 /// 仅支持应用内并发，不承诺与其他进程进行文件系统事务。
 class WorkspaceFileStore {
-  WorkspaceFileStore(Directory dataDirectory)
-    : root = Directory(p.join(dataDirectory.path, 'workspace')),
-      _recovery = Directory(p.join(dataDirectory.path, '.workspace-recovery'));
+  WorkspaceFileStore(Directory dataDirectory) : _dataDirectory = dataDirectory;
 
-  final Directory root;
-  final Directory _recovery;
+  final Directory _dataDirectory;
+  late final Directory root;
+  late final Directory _recovery;
+  bool _initialized = false;
   Future<void> _pending = Future.value();
   static const maxFileBytes = 32 * 1024 * 1024;
 
@@ -36,6 +36,15 @@ class WorkspaceFileStore {
   }) {
     final result = _pending.then((_) async {
       authorize?.call();
+      if (!_initialized) {
+        await _dataDirectory.create(recursive: true);
+        // 信任应用提供的数据目录，先解析 Android 等平台的系统路径别名。
+        // workspace 和恢复区仍须是该真实目录下的普通目录。
+        final base = await _dataDirectory.resolveSymbolicLinks();
+        root = Directory(p.join(base, 'workspace'));
+        _recovery = Directory(p.join(base, '.workspace-recovery'));
+        _initialized = true;
+      }
       await _ensureDirectory(root);
       await _ensureDirectory(_recovery);
       await _recover();
@@ -57,7 +66,7 @@ class WorkspaceFileStore {
           await directory.resolveSymbolicLinks(),
           p.normalize(directory.absolute.path),
         )) {
-      throw const FileSystemException('创作空间目录不可为链接或重定向目录');
+      throw FileSystemException('创作空间目录不可为链接或重定向目录', directory.path);
     }
   }
 
@@ -226,40 +235,207 @@ class WorkspaceFileStore {
     if (bytes.length > maxFileBytes)
       throw const FormatException('单个文件最多 32 MB');
     final snapshot = Uint8List.fromList(bytes);
-    return _serial(() async {
-      if (path == '.') throw const FormatException('不能覆盖创作空间根目录');
-      final full = await _resolve(path);
+    return _serial(
+      () => _write(
+        path,
+        snapshot,
+        expectedRevision: expectedRevision,
+        authorize: authorize,
+      ),
+      authorize: authorize,
+    );
+  }
+
+  Future<String> _write(
+    String path,
+    Uint8List snapshot, {
+    String? expectedRevision,
+    void Function()? authorize,
+  }) async {
+    if (path == '.') throw const FormatException('不能覆盖创作空间根目录');
+    final full = await _resolve(path);
+    final type = await FileSystemEntity.type(full, followLinks: false);
+    if (expectedRevision == null) {
+      if (type != FileSystemEntityType.notFound) {
+        throw const WorkspaceConflict('同名文件或目录已存在，请使用其他名称');
+      }
+    } else {
+      if (type != FileSystemEntityType.file ||
+          (await _read(full, maxFileBytes)).revision != expectedRevision) {
+        throw const WorkspaceConflict();
+      }
+    }
+    final temporary = _internal('content.tmp');
+    await temporary.writeAsBytes(snapshot, flush: true);
+    final marker = _internal('operation.tmp');
+    await marker.writeAsString(
+      jsonEncode({'schemaVersion': 1, 'path': path}),
+      flush: true,
+    );
+    await marker.rename(_internal('operation.json').path);
+    try {
+      authorize?.call();
+      if (type == FileSystemEntityType.file)
+        await File(full).rename(_internal('content.bak').path);
+      await temporary.rename(full);
+    } catch (_) {
+      await _recover();
+      rethrow;
+    }
+    await _clearRecovery();
+    return sha256.convert(snapshot).toString();
+  }
+
+  // 先校验整棵树，不能因内部链接而复制/删除到创作空间外。
+  Future<List<({String path, bool directory})>> _tree(String path) async {
+    if (path == '.') throw const FormatException('不能对根目录执行批量操作');
+    final entries = <({String path, bool directory})>[];
+    final pending = [path];
+    while (pending.isNotEmpty) {
+      final current = pending.removeLast();
+      final full = await _resolve(current);
       final type = await FileSystemEntity.type(full, followLinks: false);
-      if (expectedRevision == null) {
-        if (type != FileSystemEntityType.notFound) {
-          throw const WorkspaceConflict('同名文件或目录已存在，请使用其他名称');
+      if (type == FileSystemEntityType.directory) {
+        entries.add((path: current, directory: true));
+        await for (final child in Directory(full).list(followLinks: false)) {
+          pending.add(childPath(current, p.basename(child.path)));
         }
+      } else if (type == FileSystemEntityType.file) {
+        entries.add((path: current, directory: false));
       } else {
-        if (type != FileSystemEntityType.file ||
-            (await _read(full, maxFileBytes)).revision != expectedRevision) {
-          throw const WorkspaceConflict();
+        throw FileSystemException('文件不存在或不是普通文件/目录', current);
+      }
+    }
+    return entries;
+  }
+
+  Future<void> _removeTree(String path) async {
+    final entries = await _tree(path);
+    for (final entry in entries.reversed) {
+      final full = await _resolve(entry.path);
+      if (entry.directory) {
+        await Directory(full).delete();
+      } else {
+        await File(full).delete();
+      }
+    }
+  }
+
+  Future<String> _pasteDestination(
+    String source,
+    String directory,
+    bool folder,
+  ) async {
+    final name = source.split('/').last;
+    final extension = folder ? '' : p.posix.extension(name);
+    final stem = name.substring(0, name.length - extension.length);
+    var candidate = childPath(directory, name);
+    var index = 1;
+    while (await FileSystemEntity.type(
+          await _resolve(candidate),
+          followLinks: false,
+        ) !=
+        FileSystemEntityType.notFound) {
+      final suffix = index == 1 ? '副本' : '副本 $index';
+      candidate = childPath(directory, '$stem ($suffix)$extension');
+      index++;
+    }
+    return candidate;
+  }
+
+  Future<WorkspaceBatchResult> paste(
+    List<String> sources,
+    String directory, {
+    required bool cut,
+  }) {
+    final snapshot = List<String>.of(sources);
+    return _serial(() async {
+      final target = await _resolve(directory);
+      if (await FileSystemEntity.type(target, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        throw const FileSystemException('粘贴目标不是目录');
+      }
+      final completed = <String>[];
+      final failures = <String, String>{};
+      for (final source in snapshot.toSet()) {
+        try {
+          final entries = await _tree(source);
+          final from = await _resolve(source);
+          if (p.equals(from, target) || p.isWithin(from, target)) {
+            throw const FormatException('不能将文件夹粘贴到自身或子文件夹中');
+          }
+          if (cut && p.equals(p.dirname(from), target)) {
+            completed.add(source);
+            continue;
+          }
+          final destination = await _pasteDestination(
+            source,
+            directory,
+            entries.first.directory,
+          );
+          final to = await _resolve(destination);
+          if (cut) {
+            if (entries.first.directory) {
+              await Directory(from).rename(to);
+            } else {
+              await File(from).rename(to);
+            }
+          } else {
+            // 文件逐个可靠写入；本项失败时移除其尚未完成的副本，原文件不变。
+            try {
+              for (final entry in entries) {
+                final child =
+                    '${destination}${entry.path.substring(source.length)}';
+                if (entry.directory) {
+                  await Directory(await _resolve(child)).create();
+                } else {
+                  final file = await _read(
+                    await _resolve(entry.path),
+                    maxFileBytes,
+                  );
+                  await _write(child, file.bytes);
+                }
+              }
+            } catch (error) {
+              await _recover();
+              if (await FileSystemEntity.type(to, followLinks: false) !=
+                  FileSystemEntityType.notFound) {
+                try {
+                  await _removeTree(destination);
+                } catch (cleanupError) {
+                  throw FileSystemException(
+                    '复制失败：$error；未完成副本清理失败：$cleanupError',
+                    destination,
+                  );
+                }
+              }
+              rethrow;
+            }
+          }
+          completed.add(source);
+        } catch (error) {
+          failures[source] = '$error';
         }
       }
-      final temporary = _internal('content.tmp');
-      await temporary.writeAsBytes(snapshot, flush: true);
-      final marker = _internal('operation.tmp');
-      await marker.writeAsString(
-        jsonEncode({'schemaVersion': 1, 'path': path}),
-        flush: true,
-      );
-      await marker.rename(_internal('operation.json').path);
-      try {
-        authorize?.call();
-        if (type == FileSystemEntityType.file)
-          await File(full).rename(_internal('content.bak').path);
-        await temporary.rename(full);
-      } catch (_) {
-        await _recover();
-        rethrow;
+      return WorkspaceBatchResult(completed, failures);
+    });
+  }
+
+  Future<WorkspaceBatchResult> deleteMany(List<String> paths) {
+    final snapshot = List<String>.of(paths);
+    return _serial(() async {
+      final completed = <String>[];
+      final failures = <String, String>{};
+      for (final path in snapshot.toSet()) {
+        try {
+          await _removeTree(path);
+          completed.add(path);
+        } catch (error) {
+          failures[path] = '$error';
+        }
       }
-      await _clearRecovery();
-      return sha256.convert(snapshot).toString();
-    }, authorize: authorize);
+      return WorkspaceBatchResult(completed, failures);
+    });
   }
 
   Future<void> createDirectory(String path, {void Function()? authorize}) =>

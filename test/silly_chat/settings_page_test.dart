@@ -103,6 +103,15 @@ void main() {
     await tap(tester, key('open-settings'));
   }
 
+  testWidgets('settings exposes appearance controls', (tester) async {
+    await launch(tester);
+    await tap(tester, key('appearance-settings'));
+    expect(find.text('外观设置'), findsOneWidget);
+    expect(find.byKey(const ValueKey('appearance-preview')), findsOneWidget);
+    expect(find.text('跟随系统'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'phone settings configure builtin key, refresh, test, assign model purposes and save global timeouts',
     (tester) async {

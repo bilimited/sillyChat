@@ -8,6 +8,7 @@ import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import 'provider_list_page.dart';
 import 'model_picker_page.dart';
+import 'appearance_settings_page.dart';
 import '../preset/preset_editor_page.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -46,6 +47,15 @@ class SettingsPage extends ConsumerWidget {
             (value) => ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                ListTile(
+                  key: const ValueKey('appearance-settings'),
+                  leading: const Icon(Icons.palette_outlined),
+                  title: const Text('外观设置'),
+                  subtitle: const Text('主题、颜色、消息样式和头像尺寸'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(AppearanceSettingsPage(settings: value)),
+                ),
+                const Divider(),
                 ListTile(
                   key: const ValueKey('api-settings'),
                   leading: const Icon(Icons.dns_outlined),

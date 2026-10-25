@@ -97,6 +97,148 @@ void main() {
   }
 
   testWidgets(
+    'phone multiselect copies across directories and confirms batch deletion',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.runAsync(() async {
+        await repository.saveText('a.md', 'A');
+        await repository.saveText('b.md', 'B');
+        await repository.createDirectory('目标');
+      });
+      await launch(tester);
+      await tester.longPress(find.byKey(const ValueKey('a.md')));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 1 项'), findsOneWidget);
+      expect(find.text('复制'), findsOneWidget);
+      expect(find.text('剪切'), findsOneWidget);
+      expect(find.text('粘贴'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('b.md')));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 2 项'), findsOneWidget);
+      expect(find.byType(WorkspaceEditorPage), findsNothing);
+      await tester.tap(find.text('复制'));
+      await settleIo(tester, () {
+        final listing = container.read(workspaceDirectoryProvider('.'));
+        return listing.hasValue && !listing.isLoading;
+      });
+      expect(container.read(workspaceProvider.notifier).clipboard!.paths, [
+        'a.md',
+        'b.md',
+      ]);
+      await tester.tap(find.byKey(const ValueKey('目标')));
+      await settleIo(
+        tester,
+        () => container.read(workspaceDirectoryProvider('目标')).hasValue,
+      );
+      await tester.tap(find.text('粘贴'));
+      await settleIo(
+        tester,
+        () =>
+            container
+                .read(workspaceDirectoryProvider('目标'))
+                .asData
+                ?.value
+                .entries
+                .length ==
+            2,
+      );
+      expect(find.byKey(const ValueKey('目标/a.md')), findsOneWidget);
+      await tester.tap(find.byTooltip('网格显示'));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byKey(const ValueKey('目标/a.md')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('目标/b.md')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除选中的 2 项？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 2 项'), findsOneWidget);
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await settleIo(
+        tester,
+        () =>
+            container
+                .read(workspaceDirectoryProvider('目标'))
+                .asData
+                ?.value
+                .entries
+                .isEmpty ==
+            true,
+      );
+      expect(find.byTooltip('退出多选'), findsNothing);
+      await tester.runAsync(() async {
+        expect((await repository.readText('a.md')).text, 'A');
+        expect((await repository.readText('b.md')).text, 'B');
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'cut clipboard survives page recreation and moves only on paste',
+    (tester) async {
+      await tester.runAsync(() async {
+        await repository.saveText('a.md', 'A');
+        await repository.createDirectory('目标');
+      });
+      await launch(tester);
+      await tester.longPress(find.byKey(const ValueKey('a.md')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('退出多选'));
+      await tester.pumpAndSettle();
+      expect(container.read(workspaceProvider.notifier).clipboard, isNull);
+      await tester.longPress(find.byKey(const ValueKey('a.md')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('剪切'));
+      await settleIo(tester, () {
+        final listing = container.read(workspaceDirectoryProvider('.'));
+        return listing.hasValue && !listing.isLoading;
+      });
+      await tester.runAsync(
+        () async => expect((await repository.readText('a.md')).text, 'A'),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      await launch(tester);
+      expect(find.text('待剪切 1 项'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('目标')));
+      await settleIo(
+        tester,
+        () => container.read(workspaceDirectoryProvider('目标')).hasValue,
+      );
+      await tester.tap(find.text('粘贴'));
+      await settleIo(
+        tester,
+        () =>
+            container
+                .read(workspaceDirectoryProvider('目标'))
+                .asData
+                ?.value
+                .entries
+                .length ==
+            1,
+      );
+      expect(container.read(workspaceProvider.notifier).clipboard, isNull);
+      await tester.runAsync(() async {
+        expect((await repository.readText('目标/a.md')).text, 'A');
+        await expectLater(
+          repository.readText('a.md'),
+          throwsA(isA<FileSystemException>()),
+        );
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'create, edit and preview Markdown; unsaved navigation is guarded on a phone',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);

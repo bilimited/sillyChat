@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/character.dart';
 import '../models/message.dart';
 import 'character_avatar.dart';
+import 'app_theme.dart';
 import 'message_content.dart';
 import 'message_presentation.dart';
 import 'message_toolbar_anchor.dart';
@@ -69,11 +70,12 @@ class MessageBubble extends StatelessWidget {
   Widget _normalMessage(BuildContext context, MessagePresentation display) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final appearance = ChatAppearance.of(context);
     final outgoing = display.side == MessageSide.outgoing;
     final plain = display.bodyStyle == MessageBodyStyle.plain;
     final alignment = outgoing ? Alignment.centerRight : Alignment.centerLeft;
     final avatar = SizedBox(
-      width: 42,
+      width: appearance.avatarSize + 10,
       child:
           display.grouped
               ? null
@@ -82,7 +84,7 @@ class MessageBubble extends StatelessWidget {
                     outgoing ? Alignment.centerRight : Alignment.centerLeft,
                 child: CharacterAvatar(
                   character: display.character,
-                  radius: 16,
+                  radius: appearance.avatarSize / 2,
                 ),
               ),
     );
@@ -136,7 +138,9 @@ class MessageBubble extends StatelessWidget {
                                         : outgoing
                                         ? colors.primaryContainer
                                         : colors.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(18),
+                                borderRadius: BorderRadius.circular(
+                                  appearance.bubbleRadius,
+                                ),
                               ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,

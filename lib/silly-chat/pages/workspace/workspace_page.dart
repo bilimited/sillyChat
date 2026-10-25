@@ -24,6 +24,158 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   String _path = '.';
   bool _busy = false;
   bool _grid = false;
+  bool _selecting = false;
+  final Set<String> _selected = {};
+
+  void _toggleSelection(WorkspaceEntry entry) {
+    if (_busy || widget.selectFile) return;
+    setState(() {
+      _selecting = true;
+      if (!_selected.add(entry.path)) _selected.remove(entry.path);
+    });
+  }
+
+  void _exitSelection() => setState(() {
+    _selecting = false;
+    _selected.clear();
+  });
+
+  void _copy({required bool cut}) {
+    ref.read(workspaceProvider.notifier).copy(_selected, cut: cut);
+    _message('已${cut ? '剪切' : '复制'} ${_selected.length} 项，请到目标文件夹粘贴');
+    _exitSelection();
+  }
+
+  Future<void> _showBatchResult(
+    String action,
+    WorkspaceBatchResult result,
+  ) async {
+    if (!mounted) return;
+    if (result.failures.isEmpty) {
+      _message('$action完成，共 ${result.completed.length} 项');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: Text(
+              '$action：成功 ${result.completed.length} 项，失败 ${result.failures.length} 项',
+            ),
+            content: SingleChildScrollView(
+              child: Text(
+                result.failures.entries
+                    .map((entry) => '${entry.key}：${entry.value}')
+                    .join('\n\n'),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+    );
+  }
+
+  Future<void> _paste() => _run(() async {
+    final result = await ref.read(workspaceProvider.notifier).paste(_path);
+    if (!mounted) return;
+    _exitSelection();
+    await _showBatchResult('粘贴', result);
+  });
+
+  Future<void> _deleteSelected() async {
+    final paths = _selected.toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: Text('删除选中的 ${paths.length} 项？'),
+            content: const Text('选中的文件、文件夹及其全部内容将被删除，无法撤销。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() async {
+      final result = await ref
+          .read(workspaceProvider.notifier)
+          .deleteMany(paths);
+      if (!mounted) return;
+      setState(() => _selected.removeAll(result.completed));
+      if (_selected.isEmpty) _exitSelection();
+      await _showBatchResult('删除', result);
+    });
+  }
+
+  Widget _selectionToolbar(
+    WorkspaceClipboard? clipboard,
+    WorkspaceListing? listing,
+  ) {
+    final hasSelection = !_busy && _selected.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Wrap(
+        spacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (_selecting) ...[
+            TextButton.icon(
+              onPressed: hasSelection ? () => _copy(cut: false) : null,
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('复制'),
+            ),
+            TextButton.icon(
+              onPressed: hasSelection ? () => _copy(cut: true) : null,
+              icon: const Icon(Icons.cut_outlined),
+              label: const Text('剪切'),
+            ),
+          ],
+          TextButton.icon(
+            onPressed: !_busy && clipboard != null ? _paste : null,
+            icon: const Icon(Icons.paste_outlined),
+            label: const Text('粘贴'),
+          ),
+          if (_selecting) ...[
+            TextButton.icon(
+              onPressed: hasSelection ? _deleteSelected : null,
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('删除'),
+            ),
+            TextButton(
+              onPressed:
+                  _busy || listing == null
+                      ? null
+                      : () => setState(() {
+                        final paths =
+                            listing.entries.map((entry) => entry.path).toSet();
+                        final all =
+                            paths.isNotEmpty && _selected.containsAll(paths);
+                        _selected.clear();
+                        if (!all) _selected.addAll(paths);
+                      }),
+              child: const Text('全选/取消全选'),
+            ),
+          ],
+          if (clipboard != null)
+            Text(
+              '${clipboard.cut ? '待剪切' : '已复制'} ${clipboard.paths.length} 项',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+        ],
+      ),
+    );
+  }
 
   void _message(String message) {
     if (mounted)
@@ -204,7 +356,10 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       await _run(() => ref.read(workspaceProvider.notifier).delete(entry.path));
   }
 
-  void _navigate(String path) => setState(() => _path = path);
+  void _navigate(String path) => setState(() {
+    _path = path;
+    _selected.clear();
+  });
 
   Widget _breadcrumbs() {
     final parts = _path == '.' ? <String>[] : _path.split('/');
@@ -231,7 +386,9 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   }
 
   void _selectEntry(WorkspaceEntry entry) {
-    if (entry.isDirectory) {
+    if (_selecting) {
+      _toggleSelection(entry);
+    } else if (entry.isDirectory) {
       _navigate(entry.path);
     } else if (widget.selectFile) {
       Navigator.of(context).pop(entry.path);
@@ -273,24 +430,37 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
           : Icons.description_outlined;
 
   Widget _entryTile(WorkspaceEntry entry) {
+    final selected = _selected.contains(entry.path);
     if (!_grid) {
       return ListTile(
         key: ValueKey(entry.path),
         enabled: !_busy,
-        leading: Icon(_entryIcon(entry)),
+        selected: selected,
+        leading:
+            _selecting
+                ? Checkbox(
+                  value: selected,
+                  onChanged: _busy ? null : (_) => _toggleSelection(entry),
+                )
+                : Icon(_entryIcon(entry)),
         title: Text(entry.name),
         subtitle: Text(
           '${entry.isDirectory ? '文件夹' : formatWorkspaceSize(entry.size)} · ${entry.modified.toLocal().toString().split('.').first}',
         ),
         onTap: () => _selectEntry(entry),
-        trailing: widget.selectFile ? null : _entryMenu(entry),
+        onLongPress:
+            _busy || widget.selectFile ? null : () => _toggleSelection(entry),
+        trailing: widget.selectFile || _selecting ? null : _entryMenu(entry),
       );
     }
     return Card(
       key: ValueKey(entry.path),
+      color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _busy ? null : () => _selectEntry(entry),
+        onLongPress:
+            _busy || widget.selectFile ? null : () => _toggleSelection(entry),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -302,7 +472,17 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                     WorkspaceImage(path: entry.path, thumbnail: true)
                   else
                     Center(child: Icon(_entryIcon(entry), size: 56)),
-                  if (!widget.selectFile)
+                  if (_selecting)
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: Checkbox(
+                        value: selected,
+                        onChanged:
+                            _busy ? null : (_) => _toggleSelection(entry),
+                      ),
+                    )
+                  else if (!widget.selectFile)
                     Positioned(top: 0, right: 0, child: _entryMenu(entry)),
                 ],
               ),
@@ -357,18 +537,36 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(workspaceProvider);
+    final clipboard = ref.read(workspaceProvider.notifier).clipboard;
     final listing = ref.watch(workspaceDirectoryProvider(_path));
     return PopScope(
-      canPop: _path == '.' && !_busy,
+      canPop: _path == '.' && !_busy && !_selecting,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_busy && _path != '.') {
+        if (!didPop && !_busy && _selecting) {
+          _exitSelection();
+        } else if (!didPop && !_busy && _path != '.') {
           final parts = _path.split('/')..removeLast();
           _navigate(parts.isEmpty ? '.' : parts.join('/'));
         }
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.selectFile ? '从创作空间选择文件' : '创作空间'),
+          leading:
+              _selecting
+                  ? IconButton(
+                    tooltip: '退出多选',
+                    onPressed: _busy ? null : _exitSelection,
+                    icon: const Icon(Icons.close),
+                  )
+                  : null,
+          title: Text(
+            _selecting
+                ? '已选择 ${_selected.length} 项'
+                : widget.selectFile
+                ? '从创作空间选择文件'
+                : '创作空间',
+          ),
           actions: [
             IconButton(
               tooltip: _grid ? '列表显示' : '网格显示',
@@ -385,7 +583,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                       : () => ref.read(workspaceProvider.notifier).refresh(),
               icon: const Icon(Icons.refresh),
             ),
-            if (!widget.selectFile)
+            if (!widget.selectFile && !_selecting)
               PopupMenuButton<String>(
                 tooltip: '新建或上传',
                 enabled: !_busy,
@@ -417,6 +615,8 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _breadcrumbs(),
+                  if (!widget.selectFile && (_selecting || clipboard != null))
+                    _selectionToolbar(clipboard, listing.asData?.value),
                   if (_busy) const LinearProgressIndicator(),
                   const Divider(height: 1),
                   Expanded(

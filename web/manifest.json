@@ -1,6 +1,6 @@
 {
-    "name": "flutter_example",
-    "short_name": "flutter_example",
+    "name": "sillychat-next",
+    "short_name": "sillychat-next",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

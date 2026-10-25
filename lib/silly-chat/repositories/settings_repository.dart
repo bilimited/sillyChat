@@ -18,17 +18,21 @@ class SettingsRepository {
     final json = await store.read(
       'settings',
       'app',
-      supportedVersions: const {1, 2, 3, 4, 5, 6},
+      supportedVersions: const {1, 2, 3, 4, 5, 6, 7},
     );
     if (json == null) return AppSettings();
     final version = json['schemaVersion'] as int;
+    if (version >= 7 && json['appearance'] is! Map<String, dynamic>) {
+      throw const FormatException('外观设置缺失或格式无效');
+    }
     return AppSettings.fromJson({
       ...json,
       if (version < 5) 'globalLorebookIds': <String>[],
       if (version < 6) 'activeUserCharacterId': null,
+      if (version < 7) 'appearance': null,
     });
   }
 
   Future<void> save(AppSettings settings) =>
-      store.write('settings', 'app', settings.toJson(), schemaVersion: 6);
+      store.write('settings', 'app', settings.toJson(), schemaVersion: 7);
 }

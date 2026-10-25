@@ -48,7 +48,7 @@ class AppSidebar extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'SillyChat',
+                        'sillychat-next',
                         style: Theme.of(context).textTheme.headlineSmall
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),

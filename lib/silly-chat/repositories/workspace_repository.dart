@@ -78,4 +78,13 @@ class WorkspaceRepository {
   }) => _store.move(source, destination, authorize: authorize);
   Future<void> delete(String path, {void Function()? authorize}) =>
       _store.delete(path, authorize: authorize);
+
+  Future<WorkspaceBatchResult> paste(
+    List<String> sources,
+    String directory, {
+    required bool cut,
+  }) => _store.paste(sources, directory, cut: cut);
+
+  Future<WorkspaceBatchResult> deleteMany(List<String> paths) =>
+      _store.deleteMany(paths);
 }

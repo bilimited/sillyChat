@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/workspace_file.dart';
 import '../repositories/workspace_repository.dart';
+import '../storage/workspace_file_store.dart';
 
 /// 唯一可修改状态入口。目录内容按需派生，编辑草稿保留在页面中。
 final workspaceProvider = NotifierProvider<WorkspaceNotifier, int>(
@@ -27,6 +28,9 @@ final workspaceFileProvider = FutureProvider.autoDispose
     });
 
 class WorkspaceNotifier extends Notifier<int> {
+  WorkspaceClipboard? _clipboard;
+  WorkspaceClipboard? get clipboard => _clipboard;
+
   @override
   int build() => 0;
 
@@ -74,4 +78,39 @@ class WorkspaceNotifier extends Notifier<int> {
   );
   Future<void> delete(String path, {void Function()? authorize}) =>
       _change((repository) => repository.delete(path, authorize: authorize));
+
+  void copy(Iterable<String> paths, {bool cut = false}) {
+    final selected = paths.toSet().toList();
+    if (selected.isEmpty) return;
+    for (final path in selected) {
+      WorkspaceFileStore.validatePath(path);
+      if (path == '.') throw const FormatException('不能复制或剪切根目录');
+    }
+    _clipboard = WorkspaceClipboard(selected, cut: cut);
+    state++;
+  }
+
+  Future<WorkspaceBatchResult> paste(String directory) async {
+    final snapshot = _clipboard;
+    if (snapshot == null) throw const FormatException('剪贴板为空');
+    return _change((repository) async {
+      final result = await repository.paste(
+        snapshot.paths,
+        directory,
+        cut: snapshot.cut,
+      );
+      if (ref.mounted && snapshot.cut && identical(_clipboard, snapshot)) {
+        final remaining =
+            snapshot.paths
+                .where((path) => !result.completed.contains(path))
+                .toList();
+        _clipboard =
+            remaining.isEmpty ? null : WorkspaceClipboard(remaining, cut: true);
+      }
+      return result;
+    });
+  }
+
+  Future<WorkspaceBatchResult> deleteMany(List<String> paths) =>
+      _change((repository) => repository.deleteMany(paths));
 }

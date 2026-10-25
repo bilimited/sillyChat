@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import 'app_theme.dart';
 
 /// 普通消息与后续特殊消息共用的正文，不读取消息状态或旧版控制器。
 class MessageMarkdown extends StatelessWidget {
@@ -21,7 +22,13 @@ class MessageMarkdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final text = theme.textTheme.bodyLarge!.copyWith(height: 1.5).merge(style);
+    final appearance = ChatAppearance.of(context);
+    final text = theme.textTheme.bodyLarge!
+        .copyWith(
+          fontSize: appearance.messageFontSize,
+          height: appearance.messageLineHeight,
+        )
+        .merge(style);
     final foreground = text.color ?? colors.onSurface;
     TextStyle heading(TextStyle? base) => base!.copyWith(color: foreground);
     return SelectionArea(
