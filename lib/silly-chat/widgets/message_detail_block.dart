@@ -10,6 +10,8 @@ class MessageDetailBlock extends StatefulWidget {
     required this.accent,
     required this.child,
     this.summaryColor,
+    this.footer,
+    this.expandable = true,
   });
 
   final IconData icon;
@@ -18,6 +20,8 @@ class MessageDetailBlock extends StatefulWidget {
   final Color accent;
   final Color? summaryColor;
   final Widget child;
+  final Widget? footer;
+  final bool expandable;
 
   @override
   State<MessageDetailBlock> createState() => _MessageDetailBlockState();
@@ -48,7 +52,10 @@ class _MessageDetailBlockState extends State<MessageDetailBlock> {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(6),
-            onTap: () => setState(() => _expanded = !_expanded),
+            onTap:
+                widget.expandable
+                    ? () => setState(() => _expanded = !_expanded)
+                    : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Row(
@@ -80,25 +87,31 @@ class _MessageDetailBlockState extends State<MessageDetailBlock> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  AnimatedRotation(
-                    turns: _expanded ? .5 : 0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Icon(
-                      Icons.chevron_right,
-                      size: 14,
-                      color: colors.outline,
+                  if (widget.expandable)
+                    AnimatedRotation(
+                      turns: _expanded ? .5 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: 14,
+                        color: colors.outline,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
+          if (widget.footer != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
+              child: widget.footer,
+            ),
           AnimatedSize(
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child:
-                _expanded
+                _expanded && widget.expandable
                     ? Padding(
                       padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
                       child: widget.child,

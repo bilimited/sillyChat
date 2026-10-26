@@ -113,7 +113,10 @@ void main() {
       directory = await Directory.systemTemp.createTemp('silly-comfy-');
       store = JsonFileStore(directory);
       container = ProviderContainer(
-        overrides: [jsonFileStoreProvider.overrideWith((ref) async => store)],
+        overrides: [
+          jsonFileStoreProvider.overrideWith((ref) async => store),
+          builtinComfyWorkflowsProvider.overrideWith((ref) async => const []),
+        ],
       );
     });
     tearDown(() async {
@@ -168,7 +171,7 @@ void main() {
             '${directory.path}/comfy_workflows/${created.id}.json',
           ).readAsString(),
         );
-        expect(json['schemaVersion'], 1);
+        expect(json['schemaVersion'], 2);
         await notifier.delete(created.id);
         expect(
           (await ComfyWorkflowRepository(restarted).list()).items,

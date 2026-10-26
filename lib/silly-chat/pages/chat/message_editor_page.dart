@@ -5,8 +5,8 @@ import '../../models/attachment.dart';
 import '../../widgets/image_attachment_picker.dart';
 import '../../widgets/image_attachments.dart';
 
-class MessageEditorDialog extends ConsumerStatefulWidget {
-  const MessageEditorDialog({
+class MessageEditorPage extends ConsumerStatefulWidget {
+  const MessageEditorPage({
     super.key,
     required this.content,
     required this.onSave,
@@ -20,11 +20,10 @@ class MessageEditorDialog extends ConsumerStatefulWidget {
   final bool allowImages;
 
   @override
-  ConsumerState<MessageEditorDialog> createState() =>
-      _MessageEditorDialogState();
+  ConsumerState<MessageEditorPage> createState() => _MessageEditorPageState();
 }
 
-class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
+class _MessageEditorPageState extends ConsumerState<MessageEditorPage> {
   late final _controller = TextEditingController(text: widget.content);
   late final _ids = List<String>.of(widget.attachmentIds);
   final _drafts = <ImageDraft>[];
@@ -92,24 +91,42 @@ class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving && !_picking,
-    child: AlertDialog(
-      title: const Text('编辑消息'),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('编辑消息'),
+        leading: IconButton(
+          tooltip: '取消',
+          onPressed:
+              _saving || _picking ? null : () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('save-message-edit'),
+            onPressed: _saving || _picking ? null : _save,
+            child: Text(_saving ? '保存中…' : '保存'),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                key: const ValueKey('edit-message-input'),
-                controller: _controller,
-                autofocus: true,
-                enabled: !_saving,
-                minLines: 3,
-                maxLines: 10,
-                decoration: InputDecoration(
-                  labelText: '消息内容',
-                  errorText: _error,
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('edit-message-input'),
+                  controller: _controller,
+                  autofocus: true,
+                  enabled: !_saving,
+                  expands: true,
+                  minLines: null,
+                  maxLines: null,
+                  textAlignVertical: TextAlignVertical.top,
+                  decoration: InputDecoration(
+                    labelText: '消息内容',
+                    errorText: _error,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -141,18 +158,6 @@ class _MessageEditorDialogState extends ConsumerState<MessageEditorDialog> {
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed:
-              _saving || _picking ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          key: const ValueKey('save-message-edit'),
-          onPressed: _saving || _picking ? null : _save,
-          child: Text(_saving ? '保存中…' : '保存'),
-        ),
-      ],
     ),
   );
 }

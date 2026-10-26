@@ -12,23 +12,29 @@ import '../../widgets/workspace_image.dart';
 import 'workspace_editor_page.dart';
 
 class WorkspacePage extends ConsumerStatefulWidget {
-  const WorkspacePage({super.key, this.selectFile = false});
+  const WorkspacePage({
+    super.key,
+    this.selectFile = false,
+    this.selectDirectory = false,
+  });
 
   final bool selectFile;
+  final bool selectDirectory;
 
   @override
   ConsumerState<WorkspacePage> createState() => _WorkspacePageState();
 }
 
 class _WorkspacePageState extends ConsumerState<WorkspacePage> {
+  bool get _choosing => widget.selectFile || widget.selectDirectory;
   String _path = '.';
   bool _busy = false;
-  bool _grid = false;
+  bool _grid = true;
   bool _selecting = false;
   final Set<String> _selected = {};
 
   void _toggleSelection(WorkspaceEntry entry) {
-    if (_busy || widget.selectFile) return;
+    if (_busy || _choosing) return;
     setState(() {
       _selecting = true;
       if (!_selected.add(entry.path)) _selected.remove(entry.path);
@@ -392,7 +398,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       _navigate(entry.path);
     } else if (widget.selectFile) {
       Navigator.of(context).pop(entry.path);
-    } else {
+    } else if (!widget.selectDirectory) {
       _open(entry.path);
     }
   }
@@ -448,9 +454,8 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
           '${entry.isDirectory ? '文件夹' : formatWorkspaceSize(entry.size)} · ${entry.modified.toLocal().toString().split('.').first}',
         ),
         onTap: () => _selectEntry(entry),
-        onLongPress:
-            _busy || widget.selectFile ? null : () => _toggleSelection(entry),
-        trailing: widget.selectFile || _selecting ? null : _entryMenu(entry),
+        onLongPress: _busy || _choosing ? null : () => _toggleSelection(entry),
+        trailing: _choosing || _selecting ? null : _entryMenu(entry),
       );
     }
     return Card(
@@ -459,8 +464,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _busy ? null : () => _selectEntry(entry),
-        onLongPress:
-            _busy || widget.selectFile ? null : () => _toggleSelection(entry),
+        onLongPress: _busy || _choosing ? null : () => _toggleSelection(entry),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -482,7 +486,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                             _busy ? null : (_) => _toggleSelection(entry),
                       ),
                     )
-                  else if (!widget.selectFile)
+                  else if (!_choosing)
                     Positioned(top: 0, right: 0, child: _entryMenu(entry)),
                 ],
               ),
@@ -563,11 +567,19 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
           title: Text(
             _selecting
                 ? '已选择 ${_selected.length} 项'
-                : widget.selectFile
-                ? '从创作空间选择文件'
+                : _choosing
+                ? (widget.selectDirectory ? '选择目标文件夹' : '从创作空间选择文件')
                 : '创作空间',
           ),
           actions: [
+            if (widget.selectDirectory)
+              TextButton(
+                onPressed:
+                    _busy || !listing.hasValue
+                        ? null
+                        : () => Navigator.pop(context, _path),
+                child: const Text('选择此文件夹'),
+              ),
             IconButton(
               tooltip: _grid ? '列表显示' : '网格显示',
               onPressed: () => setState(() => _grid = !_grid),
@@ -583,7 +595,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                       : () => ref.read(workspaceProvider.notifier).refresh(),
               icon: const Icon(Icons.refresh),
             ),
-            if (!widget.selectFile && !_selecting)
+            if (!_choosing && !_selecting)
               PopupMenuButton<String>(
                 tooltip: '新建或上传',
                 enabled: !_busy,
@@ -615,7 +627,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _breadcrumbs(),
-                  if (!widget.selectFile && (_selecting || clipboard != null))
+                  if (!_choosing && (_selecting || clipboard != null))
                     _selectionToolbar(clipboard, listing.asData?.value),
                   if (_busy) const LinearProgressIndicator(),
                   const Divider(height: 1),
@@ -666,16 +678,12 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                                           size: 56,
                                         ),
                                         const SizedBox(height: 16),
-                                        Text(
-                                          widget.selectFile
-                                              ? '此文件夹为空'
-                                              : '在这里开始创作',
-                                        ),
+                                        Text(_choosing ? '此文件夹为空' : '在这里开始创作'),
                                         const SizedBox(height: 8),
-                                        if (!widget.selectFile)
+                                        if (!_choosing)
                                           const Text('新建文本或上传文件，整理小说与设定草稿。'),
                                         const SizedBox(height: 16),
-                                        if (!widget.selectFile)
+                                        if (!_choosing)
                                           FilledButton.tonal(
                                             onPressed:
                                                 _busy

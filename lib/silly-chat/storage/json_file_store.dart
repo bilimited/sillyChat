@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'data_access.dart';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +9,11 @@ import 'package:path_provider/path_provider.dart';
 /// 新版专用目录；也可在测试中通过 provider override 指向临时目录。
 final dataDirectoryProvider = FutureProvider<Directory>((ref) async {
   final documents = await getApplicationDocumentsDirectory();
-  return Directory(p.join(documents.path, 'SillyChatNext', 'data'));
+  final directory = Directory(p.join(documents.path, 'SillyChatNext', 'data'));
+  await DataAccess.forDirectory(
+    directory,
+  ).run(() => DataAccess.recover(directory));
+  return directory;
 });
 
 final jsonFileStoreProvider = FutureProvider<JsonFileStore>((ref) async {
@@ -29,7 +34,6 @@ class JsonFileStore {
   JsonFileStore(this.directory);
 
   final Directory directory;
-  final _pending = <String, Future<void>>{};
   static final _segment = RegExp(r'^[a-zA-Z0-9_-]+$');
 
   static void validateSegment(String value) {
@@ -45,18 +49,7 @@ class JsonFileStore {
   }
 
   Future<T> _serial<T>(String key, Future<T> Function() action) {
-    final result = (_pending[key] ?? Future<void>.value()).then(
-      (_) => action(),
-    );
-    final settled = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace __) {},
-    );
-    _pending[key] = settled;
-    settled.then((_) {
-      if (identical(_pending[key], settled)) _pending.remove(key);
-    });
-    return result;
+    return DataAccess.forDirectory(directory).run(action);
   }
 
   /// 替换中断后优先保留已提交文件，否则恢复上一份备份。
@@ -167,7 +160,10 @@ class JsonFileStore {
     });
   }
 
-  Future<List<String>> ids(String collection) async {
+  Future<List<String>> ids(String collection) =>
+      DataAccess.forDirectory(directory).run(() => _ids(collection));
+
+  Future<List<String>> _ids(String collection) async {
     validateSegment(collection);
     final folder = Directory(p.join(directory.path, collection));
     if (!await folder.exists()) return [];

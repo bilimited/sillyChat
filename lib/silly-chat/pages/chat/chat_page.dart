@@ -32,11 +32,12 @@ import '../../widgets/message_bubble.dart';
 import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
 import '../../widgets/conversation_index_warning.dart';
-import 'message_editor_dialog.dart';
+import 'message_editor_page.dart';
 import 'chat_context_page.dart';
 import 'chat_history_page.dart';
+import '../character/character_editor_page.dart';
 
-/// 普通聊天窗口。外部导航通过回调注入，不依赖侧边栏或角色管理页面。
+/// 普通聊天窗口。外部导航通过回调注入，角色编辑通过独立页面打开。
 /// 切换会话时由外层传入新的 key，以隔离草稿、选择和滚动位置。
 class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({
@@ -81,6 +82,19 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
+
+  void _editCharacter(Character character) {
+    Navigator.of(context).push<Character>(
+      MaterialPageRoute(
+        builder:
+            (_) => CharacterEditorPage(
+              kind: character.kind,
+              character: character,
+              userRole: character.isUser,
+            ),
+      ),
+    );
+  }
 
   Future<String> _ensureConversation(
     ProviderContainer container,
@@ -294,6 +308,33 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
   }
 
+  Future<void> _referenceImage(String reference) async {
+    if (_sending || _pickingImages) {
+      _notice('正在准备发送，请稍后再引用');
+      return;
+    }
+    if (_images.any((image) => image.reference == reference)) {
+      _notice('此图片已在输入框中');
+      return;
+    }
+    if (_images.length >= 8) {
+      _notice('每条消息最多选择 8 张图片');
+      return;
+    }
+    setState(() => _pickingImages = true);
+    try {
+      final image = await ref.read(chatImagesProvider).read(reference);
+      if (!mounted) return;
+      setState(() => _images.add(image));
+      _inputFocus.requestFocus();
+      _notice('图片已引用到输入框');
+    } catch (_) {
+      _notice('无法引用图片，请检查附件');
+    } finally {
+      if (mounted) setState(() => _pickingImages = false);
+    }
+  }
+
   Future<void> _pickWorkspaceFile() async {
     if (_pickingImages || _sending) return;
     setState(() => _pickingImages = true);
@@ -433,36 +474,39 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   Future<void> _edit(Message message) async {
     final id = _conversationId;
     if (id == null) return;
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     final notifier = ref.read(chatProvider(id).notifier);
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder:
-          (_) => MessageEditorDialog(
-            content: message.content,
-            attachmentIds: message.attachmentIds,
-            allowImages: true,
-            onSave: (text, ids, drafts) async {
-              String? modelKey;
-              while (true) {
-                try {
-                  await notifier.editMessage(
-                    message.id,
-                    text,
-                    attachmentIds: ids,
-                    images: drafts,
-                    approvedImageModelKey: modelKey,
-                  );
-                  return;
-                } on UnknownImageCapability catch (unknown) {
-                  if (!await _confirmImageCapability(unknown)) {
-                    throw const FormatException('已取消发送，修改尚未保存');
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder:
+            (_) => MessageEditorPage(
+              content: message.content,
+              attachmentIds: message.attachmentIds,
+              allowImages: true,
+              onSave: (text, ids, drafts) async {
+                String? modelKey;
+                while (true) {
+                  try {
+                    await notifier.editMessage(
+                      message.id,
+                      text,
+                      attachmentIds: ids,
+                      images: drafts,
+                      approvedImageModelKey: modelKey,
+                    );
+                    return;
+                  } on UnknownImageCapability catch (unknown) {
+                    if (!await _confirmImageCapability(unknown)) {
+                      throw const FormatException('已取消发送，修改尚未保存');
+                    }
+                    modelKey = unknown.modelKey;
                   }
-                  modelKey = unknown.modelKey;
                 }
-              }
-            },
-          ),
+              },
+            ),
+      ),
     );
   }
 
@@ -834,6 +878,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               return MessageBubble(
                 key: ValueKey('message-${message.id}'),
                 message: message,
+                conversationId: _conversationId,
+                onReferenceImage: _referenceImage,
+                onEditCharacter: _editCharacter,
                 presentation: MessagePresentation.resolve(
                   sender: sender,
                   character:
@@ -897,7 +944,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               const Icon(Icons.groups_outlined),
               const SizedBox(width: 12),
             ] else if (character != null) ...[
-              CharacterAvatar(character: character, radius: 18),
+              Tooltip(
+                message: '编辑${character.name}',
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _editCharacter(character),
+                  child: CharacterAvatar(character: character, radius: 18),
+                ),
+              ),
               const SizedBox(width: 12),
             ],
             Expanded(

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/comfy_settings.dart';
+import '../models/comfy_workflow.dart';
 import '../storage/json_file_store.dart';
 
 final comfySettingsRepositoryProvider = FutureProvider<ComfySettingsRepository>(
@@ -16,11 +17,21 @@ class ComfySettingsRepository {
     final json = await store.read(
       'settings',
       'comfyui',
-      supportedVersions: const {1},
+      supportedVersions: const {1, 2, 3},
     );
-    return json == null ? ComfySettings() : ComfySettings.fromJson(json);
+    return json == null
+        ? ComfySettings()
+        : ComfySettings.fromJson({
+          ...json,
+          if (json['schemaVersion'] == 1)
+            'maxImagePixels': ComfySettings.defaultMaxImagePixels,
+          if (json['schemaVersion'] != 3) ...{
+            'textToImageWorkflowId': ComfyWorkflow.defaultTextToImageId,
+            'imageToImageWorkflowId': ComfyWorkflow.defaultImageToImageId,
+          },
+        });
   }
 
   Future<void> save(ComfySettings settings) =>
-      store.write('settings', 'comfyui', settings.toJson(), schemaVersion: 1);
+      store.write('settings', 'comfyui', settings.toJson(), schemaVersion: 3);
 }

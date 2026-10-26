@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/workspace_path.dart';
 import '../tools/workspace_tool_definitions.dart';
+import '../tools/comfy_tools.dart';
 
 /// 仍属于角色编辑草稿，随角色的明确保存一起提交。
 class AssistantToolPermissionsFields extends StatelessWidget {
@@ -63,12 +64,17 @@ class AssistantToolPermissionsFields extends StatelessWidget {
             const Text('仅允许勾选的工具；全部取消即禁用工具。'),
             for (final id in {
               ...WorkspaceToolDefinitions.labels.keys,
+              ...ComfyTools.labels.keys,
               ...toolIds,
             })
               CheckboxListTile(
                 key: ValueKey('tool-$id'),
                 contentPadding: EdgeInsets.zero,
-                title: Text(WorkspaceToolDefinitions.labels[id] ?? '暂不可用：$id'),
+                title: Text(
+                  WorkspaceToolDefinitions.labels[id] ??
+                      ComfyTools.labels[id] ??
+                      '暂不可用：$id',
+                ),
                 value: toolIds.contains(id),
                 onChanged:
                     enabled

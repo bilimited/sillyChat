@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_example/silly-chat/repositories/workspace_repository.dart';
 import 'package:flutter_example/silly-chat/notifiers/workspace_notifier.dart';
 import 'attachment_test_support.dart';
@@ -264,6 +265,97 @@ void main() {
   );
 
   testWidgets(
+    'chat avatars open the matching character editor and refresh after save',
+    (tester) async {
+      final user = container.read(activeUserCharacterProvider).requireValue;
+      final now = DateTime.now();
+      await tester.runAsync(
+        () => repository.save(
+          DirectConversation(
+            id: 'avatar-chat',
+            name: '头像跳转',
+            characterId: 'role',
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+              Message(
+                id: 'role-avatar',
+                sender: const CharacterSender('role'),
+                content: '角色消息',
+                createdAt: now,
+              ),
+              Message(
+                id: 'assistant-avatar',
+                sender: const CharacterSender('assistant'),
+                content: '助手消息',
+                createdAt: now,
+              ),
+              Message(
+                id: 'user-avatar',
+                sender: UserSender(user.id),
+                content: '用户消息',
+                createdAt: now,
+              ),
+              Message(
+                id: 'deleted-avatar',
+                sender: const CharacterSender('deleted'),
+                content: '已删除角色消息',
+                createdAt: now,
+              ),
+            ],
+          ),
+        ),
+      );
+      await launch(tester, id: 'avatar-chat');
+      for (final entry
+          in {
+            'role-avatar': character,
+            'assistant-avatar': container
+                .read(charactersProvider)
+                .requireValue
+                .items
+                .firstWhere((item) => item.id == 'assistant'),
+            'user-avatar': user,
+          }.entries) {
+        final bubble = find.byKey(ValueKey('message-${entry.key}'));
+        final avatar = find.descendant(
+          of: bubble,
+          matching: find.byTooltip('编辑${entry.value.name}'),
+        );
+        await tester.ensureVisible(avatar);
+        await tester.tap(avatar);
+        await tester.pumpAndSettle();
+        final editor = tester.widget<CharacterEditorPage>(
+          find.byType(CharacterEditorPage),
+        );
+        expect(editor.character!.id, entry.value.id);
+        expect(editor.kind, entry.value.kind);
+        expect(editor.userRole, entry.value.isUser);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(tester.widget<MessageBubble>(bubble).selected, isFalse);
+      }
+      final deleted = tester.widget<MessageBubble>(
+        find.byKey(const ValueKey('message-deleted-avatar')),
+      );
+      expect(deleted.presentation!.character, isNull);
+      await tester.tap(find.byTooltip('编辑月白').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('character-name')),
+        '新的月白',
+      );
+      await tester.tap(find.byKey(const ValueKey('save-character')));
+      await waitFor(
+        tester,
+        () => find.byType(CharacterEditorPage).evaluate().isEmpty,
+      );
+      expect(find.byTooltip('编辑新的月白'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'group sends without an API and manually selects a speaker; last user cannot retry',
     (tester) async {
       tester.view.physicalSize = const Size(320, 568);
@@ -405,9 +497,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('open-groups')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey('open-group-chat-${group.id}')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('new-group-conversation')));
-      await tester.pumpAndSettle();
+      await waitFor(
+        tester,
+        () => find.byType(ChatComposer).evaluate().isNotEmpty,
+      );
       expect(find.text('旅行群'), findsOneWidget);
       expect(container.read(conversationsProvider).requireValue.items, isEmpty);
       await tester.enterText(input(), '保留的群聊历史');
@@ -944,6 +1037,83 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(input()).controller!.text, text);
       expect(container.read(conversationsProvider).requireValue.items, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'generated image reference enters the composer once and never sends automatically',
+    (tester) async {
+      final conversation = await seed(tester, characterId: 'assistant');
+      final image =
+          (await tester.runAsync(() async {
+            final draft = await testImage();
+            await (await container.read(
+              attachmentRepositoryProvider.future,
+            )).save(draft);
+            return draft;
+          }))!;
+      final message = Message(
+        id: 'generated-image',
+        sender: const CharacterSender('assistant'),
+        createdAt: DateTime.now(),
+        parts: [
+          MessageToolRoundPart(
+            response: ChatMessage(
+              role: ChatRole.assistant,
+              parts: [
+                const ToolCallPart(
+                  id: 'generate',
+                  name: 'comfy_text_to_image',
+                  arguments: '{}',
+                ),
+              ],
+            ),
+            executions: [
+              ToolExecution(
+                callId: 'generate',
+                state: ToolExecutionState.succeeded,
+                output: jsonEncode({
+                  'ok': true,
+                  'imageReferences': [image.reference],
+                }),
+              ),
+            ],
+          ),
+        ],
+      );
+      await tester.runAsync(
+        () => repository.save(
+          conversation.copyWith(history: conversation.history.append(message)),
+        ),
+      );
+      await launch(tester, id: conversation.id, characterId: 'assistant');
+      await waitFor(
+        tester,
+        () => find.byTooltip('引用到输入框').evaluate().isNotEmpty,
+      );
+      await tester.ensureVisible(find.byTooltip('引用到输入框'));
+      await tester.tap(find.byTooltip('引用到输入框'));
+      await waitFor(
+        tester,
+        () => find.byTooltip('移除图片 1').evaluate().isNotEmpty,
+      );
+      final draftStrip = tester
+          .widgetList<ImageAttachments>(find.byType(ImageAttachments))
+          .singleWhere((strip) => strip.drafts.isNotEmpty);
+      expect(draftStrip.drafts.single.reference, image.reference);
+      await tester.ensureVisible(find.byTooltip('引用到输入框'));
+      await tester.tap(find.byTooltip('引用到输入框'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('移除图片 1'), findsOneWidget);
+      expect(find.byTooltip('移除图片 2'), findsNothing);
+      expect(adapter.requests, isEmpty);
+      expect(
+        (await tester.runAsync(
+          () => repository.get(conversation.id),
+        ))!.messages,
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

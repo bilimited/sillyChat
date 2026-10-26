@@ -13,15 +13,15 @@ String lorebookPositionLabel(LorebookPosition position) => switch (position) {
   HistoryDepthPosition(:final depth) => '历史深度 $depth',
 };
 
-class LorebookEntryDialog extends StatefulWidget {
-  const LorebookEntryDialog({super.key, this.entry});
+class LorebookEntryPage extends StatefulWidget {
+  const LorebookEntryPage({super.key, this.entry});
   final LorebookEntry? entry;
 
   @override
-  State<LorebookEntryDialog> createState() => _LorebookEntryDialogState();
+  State<LorebookEntryPage> createState() => _LorebookEntryPageState();
 }
 
-class _LorebookEntryDialogState extends State<LorebookEntryDialog> {
+class _LorebookEntryPageState extends State<LorebookEntryPage> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _name;
   late final TextEditingController _content;
@@ -83,11 +83,25 @@ class _LorebookEntryDialogState extends State<LorebookEntryDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.entry == null ? '添加条目' : '编辑条目'),
-    content: SizedBox(
-      width: 520,
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.entry == null ? '添加条目' : '编辑条目'),
+      leading: IconButton(
+        tooltip: '取消',
+        onPressed: () => Navigator.pop(context),
+        icon: const Icon(Icons.close),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('apply-lore-entry'),
+          onPressed: _apply,
+          child: const Text('完成'),
+        ),
+      ],
+    ),
+    body: SafeArea(
       child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
         child: Form(
           key: _form,
           child: Column(
@@ -107,8 +121,8 @@ class _LorebookEntryDialogState extends State<LorebookEntryDialog> {
               TextFormField(
                 key: const ValueKey('lore-entry-content'),
                 controller: _content,
-                minLines: 4,
-                maxLines: 10,
+                minLines: 12,
+                maxLines: null,
                 decoration: const InputDecoration(
                   labelText: '正文',
                   helperText: '正文为空时不插入上下文。',
@@ -198,16 +212,5 @@ class _LorebookEntryDialogState extends State<LorebookEntryDialog> {
         ),
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        key: const ValueKey('apply-lore-entry'),
-        onPressed: _apply,
-        child: const Text('完成'),
-      ),
-    ],
   );
 }

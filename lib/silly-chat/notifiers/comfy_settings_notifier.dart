@@ -19,10 +19,15 @@ class ComfySettingsNotifier extends AsyncNotifier<ComfySettings> {
     return (await _repository).load();
   }
 
-  Future<void> setBaseUrl(String baseUrl) {
-    final settings = ComfySettings(baseUrl: baseUrl);
+  Future<void> setBaseUrl(String baseUrl) =>
+      _update((current) => current.copyWith(baseUrl: baseUrl));
+
+  Future<void> save(ComfySettings settings) => _update((_) => settings);
+
+  Future<void> _update(ComfySettings Function(ComfySettings) update) {
     final result = _pending.then((_) async {
-      await future; // 读取失败时禁止用默认配置覆盖原文件。
+      final current = await future; // 读取失败时禁止用默认配置覆盖原文件。
+      final settings = update(current);
       await (await _repository).save(settings);
       if (ref.mounted) state = AsyncData(settings);
     });

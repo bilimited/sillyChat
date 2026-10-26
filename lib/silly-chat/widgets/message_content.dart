@@ -6,6 +6,7 @@ import 'image_attachments.dart';
 import 'message_markdown.dart';
 import 'message_detail_block.dart';
 import 'tool_call_result.dart';
+import '../tools/comfy_tools.dart';
 
 class MessageContent extends StatelessWidget {
   const MessageContent({
@@ -15,12 +16,16 @@ class MessageContent extends StatelessWidget {
     this.style,
     this.onTap,
     this.onTapLink,
+    this.conversationId,
+    this.onReferenceImage,
   });
   final Message message;
   final bool showDetails;
   final TextStyle? style;
   final VoidCallback? onTap;
   final ValueChanged<String>? onTapLink;
+  final String? conversationId;
+  final ValueChanged<String>? onReferenceImage;
 
   Widget _text(String text) => MessageMarkdown(
     content: text,
@@ -72,16 +77,20 @@ class MessageContent extends StatelessWidget {
                   _text(part.text)
                 else if (showDetails && part is api.ReasoningPart)
                   _reasoning(context, part.text),
-              if (showDetails)
-                for (
-                  var callIndex = 0;
-                  callIndex < round.calls.length;
-                  callIndex++
-                )
+              for (
+                var callIndex = 0;
+                callIndex < round.calls.length;
+                callIndex++
+              )
+                if (showDetails ||
+                    ComfyTools.labels.containsKey(round.calls[callIndex].name))
                   ToolCallResult(
                     key: ValueKey('${message.id}:$index:$callIndex'),
                     call: round.calls[callIndex],
                     execution: round.executions[callIndex],
+                    showDetails: showDetails,
+                    conversationId: conversationId,
+                    onReferenceImage: onReferenceImage,
                   ),
             ],
           ),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/attachment.dart';
 import '../notifiers/chat_images.dart';
+import 'image_actions.dart';
 
 /// 用同一个组件展示草稿和已保存图片，业务状态仍由调用方持有。
 class ImageAttachments extends StatelessWidget {
@@ -11,10 +12,16 @@ class ImageAttachments extends StatelessWidget {
     this.ids = const [],
     this.drafts = const [],
     this.onRemove,
+    this.showActions = false,
+    this.onReference,
+    this.largePreview = false,
   });
   final List<String> ids;
   final List<ImageDraft> drafts;
   final ValueChanged<int>? onRemove;
+  final bool showActions;
+  final ValueChanged<String>? onReference;
+  final bool largePreview;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -25,7 +32,12 @@ class ImageAttachments extends StatelessWidget {
         Stack(
           children: [
             if (i < ids.length)
-              _SavedImage(id: ids[i])
+              _SavedImage(
+                id: ids[i],
+                showActions: showActions,
+                onReference: onReference,
+                largePreview: largePreview,
+              )
             else
               _Thumbnail(
                 image: Image.memory(
@@ -54,8 +66,16 @@ class ImageAttachments extends StatelessWidget {
 }
 
 class _SavedImage extends ConsumerWidget {
-  const _SavedImage({required this.id});
+  const _SavedImage({
+    required this.id,
+    required this.showActions,
+    this.onReference,
+    required this.largePreview,
+  });
   final String id;
+  final bool showActions;
+  final ValueChanged<String>? onReference;
+  final bool largePreview;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -77,22 +97,35 @@ class _SavedImage extends ConsumerWidget {
             ),
           ),
       data:
-          (draft) => InkWell(
-            onTap: () => _showImage(context, draft),
-            child: _Thumbnail(
-              image: Image.memory(
-                draft.bytes,
-                width: 88,
-                height: 88,
-                fit: BoxFit.cover,
-                cacheWidth: 176,
-                errorBuilder:
-                    (_, __, ___) => const SizedBox.square(
-                      dimension: 88,
-                      child: Center(child: Text('图片无法显示')),
+          (draft) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: () => _showImage(context, draft),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: largePreview ? 480 : 88,
+                    maxHeight: largePreview ? 480 : 88,
+                  ),
+                  child: _Thumbnail(
+                    image: Image.memory(
+                      draft.bytes,
+                      width: largePreview ? null : 88,
+                      height: largePreview ? null : 88,
+                      fit: largePreview ? BoxFit.contain : BoxFit.cover,
+                      cacheWidth: largePreview ? 960 : 176,
+                      errorBuilder:
+                          (_, __, ___) => const SizedBox.square(
+                            dimension: 88,
+                            child: Center(child: Text('图片无法显示')),
+                          ),
                     ),
+                  ),
+                ),
               ),
-            ),
+              if (showActions)
+                ImageActions(reference: id, onReference: onReference),
+            ],
           ),
     );
   }
@@ -112,6 +145,19 @@ class _SavedImage extends ConsumerWidget {
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close),
                 ),
+                actions: [
+                  if (showActions)
+                    ImageActions(
+                      reference: id,
+                      onReference:
+                          onReference == null
+                              ? null
+                              : (value) {
+                                Navigator.of(context).pop();
+                                onReference!(value);
+                              },
+                    ),
+                ],
               ),
               body: Center(
                 child: InteractiveViewer(

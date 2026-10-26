@@ -11,12 +11,18 @@ enum ComfyWorkflowType {
 }
 
 class ComfyWorkflow extends NamedEntity {
+  static const builtinPrefix = 'builtin_comfy_';
+  static const defaultTextToImageId = 'builtin_comfy_qwen_image_1';
+  static const defaultImageToImageId = 'builtin_comfy_qwen_edit_1';
+
   ComfyWorkflow({
     required super.id,
     required super.name,
     required this.type,
     required Map<String, dynamic> workflow,
-  }) : workflow = _freeze(workflow) as Map<String, dynamic> {
+    Map<String, dynamic> bindings = const {},
+  }) : workflow = _freeze(workflow) as Map<String, dynamic>,
+       bindings = _freeze(bindings) as Map<String, dynamic> {
     if (id.trim().isEmpty || name.trim().isEmpty) {
       throw const FormatException('工作流 ID 和名称不能为空');
     }
@@ -24,7 +30,11 @@ class ComfyWorkflow extends NamedEntity {
   }
 
   final ComfyWorkflowType type;
+  bool get isBuiltin => id.startsWith(builtinPrefix);
   final Map<String, dynamic> workflow;
+
+  /// 空字典保留旧预设为草稿；执行前必须配置并验证。
+  final Map<String, dynamic> bindings;
 
   /// 只检查 API 导出格式；节点是否存在及输入是否可执行由后端验证。
   static void validateWorkflow(Map<String, dynamic> workflow) {
@@ -50,6 +60,7 @@ class ComfyWorkflow extends NamedEntity {
     name: json['name'] as String,
     type: ComfyWorkflowType.values.byName(json['type'] as String),
     workflow: json['workflow'] as Map<String, dynamic>,
+    bindings: json['bindings'] as Map<String, dynamic>? ?? const {},
   );
 
   @override
@@ -57,17 +68,20 @@ class ComfyWorkflow extends NamedEntity {
     ...super.toJson(),
     'type': type.name,
     'workflow': workflow,
+    'bindings': bindings,
   };
 
   ComfyWorkflow copyWith({
     String? name,
     ComfyWorkflowType? type,
     Map<String, dynamic>? workflow,
+    Map<String, dynamic>? bindings,
   }) => ComfyWorkflow(
     id: id,
     name: name ?? this.name,
     type: type ?? this.type,
     workflow: workflow ?? this.workflow,
+    bindings: bindings ?? this.bindings,
   );
 }
 

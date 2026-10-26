@@ -6,7 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/lorebook.dart';
 import '../../notifiers/lorebook_notifier.dart';
-import 'lorebook_entry_dialog.dart';
+import 'lorebook_entry_page.dart';
 
 class LorebookEditorPage extends ConsumerStatefulWidget {
   const LorebookEditorPage({super.key, this.lorebook});
@@ -110,13 +110,14 @@ class _LorebookEditorPageState extends ConsumerState<LorebookEditorPage> {
   }
 
   Future<void> _editEntry([int? index]) async {
-    final entry = await showDialog<LorebookEntry>(
-      context: context,
-      barrierDismissible: false,
-      builder:
-          (_) => LorebookEntryDialog(
-            entry: index == null ? null : _entries[index],
-          ),
+    final entry = await Navigator.of(context).push<LorebookEntry>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder:
+            (_) => LorebookEntryPage(
+              entry: index == null ? null : _entries[index],
+            ),
+      ),
     );
     if (entry == null || !mounted) return;
     setState(() {

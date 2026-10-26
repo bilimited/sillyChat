@@ -11,6 +11,7 @@ import 'model_picker_page.dart';
 import 'appearance_settings_page.dart';
 import '../preset/preset_editor_page.dart';
 import '../comfyui/comfy_settings_page.dart';
+import 'data_transfer_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, this.characterId, this.conversationId});
@@ -48,6 +49,14 @@ class SettingsPage extends ConsumerWidget {
             (value) => ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                ListTile(
+                  key: const ValueKey('data-transfer'),
+                  leading: const Icon(Icons.import_export),
+                  title: const Text('导入/导出数据'),
+                  subtitle: const Text('按分类备份、合并和恢复 ZIP 数据包'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const DataTransferPage()),
+                ),
                 ListTile(
                   key: const ValueKey('appearance-settings'),
                   leading: const Icon(Icons.palette_outlined),

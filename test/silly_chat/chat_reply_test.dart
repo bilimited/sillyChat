@@ -3,6 +3,12 @@ import 'dart:convert';
 import 'package:flutter_example/silly-chat/models/tool_permissions.dart';
 import 'package:flutter_example/silly-chat/repositories/workspace_repository.dart';
 import 'attachment_test_support.dart';
+import 'comfy_test_support.dart';
+import 'package:flutter_example/silly-chat/tools/comfy_tools.dart';
+import 'package:flutter_example/silly-chat/notifiers/comfy_settings_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/comfy_workflow_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/comfy_task_notifier.dart';
+import 'package:flutter_example/silly-chat/repositories/comfy_workflow_repository.dart';
 import 'package:flutter_example/silly-chat/models/attachment.dart';
 import 'package:flutter_example/silly-chat/repositories/attachment_repository.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_images.dart';
@@ -58,6 +64,7 @@ void main() {
   late ProviderContainer container;
   late ConnectionManager connections;
   late FakeAdapter adapter;
+  late FakeComfyBackend comfyBackend;
   late _Repository repository;
   late String id;
   late ProviderSubscription<AsyncValue<Conversation?>> chatSubscription;
@@ -111,8 +118,11 @@ void main() {
       configs: [config()],
       dioFactory: (_) => Dio()..httpClientAdapter = adapter,
     );
+    comfyBackend = FakeComfyBackend();
     container = ProviderContainer(
       overrides: [
+        comfyClientFactoryProvider.overrideWithValue(comfyBackend.client),
+        builtinComfyWorkflowsProvider.overrideWith((ref) async => const []),
         dataDirectoryProvider.overrideWith((ref) async => directory),
         cacheDirectoryProvider.overrideWith(
           (ref) async => Directory('${directory.path}/cache'),
@@ -917,9 +927,13 @@ void main() {
       expect(container.read(chatReplyProvider(id)).error, isNull);
       final request = adapter.requests.single.data as Map;
       final parts = (request['messages'] as List).last['content'] as List;
-      expect(parts.single['type'], 'image_url');
+      expect(parts.first, {
+        'type': 'text',
+        'text': '[图片引用：${image.reference}]',
+      });
+      expect(parts.last['type'], 'image_url');
       expect(
-        parts.single['image_url']['url'],
+        parts.last['image_url']['url'],
         startsWith('data:image/png;base64,'),
       );
       final saved = (await repository.get(id))!;
@@ -982,7 +996,7 @@ void main() {
       ];
       final hydrated = await checker.hydrate(context);
       expect(
-        (hydrated.single.parts.single as ImagePart).url,
+        hydrated.single.parts.whereType<ImagePart>().single.url,
         startsWith('data:image/png;base64,'),
       );
       final edited = await chat.editMessage(message.id, '修改说明');
@@ -2006,6 +2020,66 @@ void main() {
       expect((await repository.get(id))!.messages.single.content, '仍应保存');
       expect(container.read(chatReplyProvider(id)).error, contains('API Key'));
       expect(adapter.requests, isEmpty);
+    },
+  );
+
+  test(
+    'ComfyUI tool round persists generated images and replays its result without resubmitting',
+    () async {
+      final backend = comfyBackend;
+      await container
+          .read(comfySettingsProvider.notifier)
+          .setBaseUrl('http://localhost:8188');
+      await container
+          .read(comfyWorkflowsProvider.notifier)
+          .save(testComfyWorkflow());
+      adapter = FakeAdapter(
+        (_) =>
+            adapter.requests.length == 1
+                ? toolBody([
+                  toolCall('paint', 'comfy_text_to_image', {
+                    'workflowId': 'text',
+                    'prompt': '山间小屋',
+                  }),
+                ])
+                : sseBody(
+                  sse(deepChunk(text: '已生成', finish: 'stop')) +
+                      'data: [DONE]\n\n',
+                ),
+      );
+      final chat = container.read(chatProvider(id).notifier);
+      await chat.send('画一张图');
+      await chat.generateReply();
+      expect(container.read(chatReplyProvider(id)).error, isNull);
+      final message = (await repository.get(id))!.messages.last;
+      expect(message.attachmentIds, isEmpty);
+      final round = message.parts.whereType<MessageToolRoundPart>().single;
+      expect(round.executions.single.state, ToolExecutionState.succeeded);
+      final refs = ComfyTools.resultReferences(
+        round.calls.single.name,
+        round.executions.single,
+      );
+      expect(refs, hasLength(1));
+      expect(
+        (await (await container.read(
+          attachmentRepositoryProvider.future,
+        )).read(AttachmentPurpose.messages, refs.single)).bytes,
+        testPng,
+      );
+      expect(message.text, '已生成');
+      expect(backend.submissions, 1);
+      final tools = (adapter.requests.first.data as Map)['tools'] as List;
+      expect(
+        tools.any((t) => t['function']['name'] == 'comfy_text_to_image'),
+        true,
+      );
+      final replay = buildChatContext(
+        conversation: (await repository.get(id))!,
+        characters: {'assistant': character},
+        preset: Preset.builtIn(PresetKind.assistant),
+      );
+      expect(replay.any((m) => m.parts.any((p) => p is ToolResultPart)), true);
+      expect(backend.submissions, 1);
     },
   );
 }

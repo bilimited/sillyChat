@@ -168,6 +168,7 @@ class ChatImages {
             mimeType: stored.attachment.mimeType,
           );
         }
+        parts.add(api.TextPart('[图片引用：$id]'));
         parts.add(loaded[id]!);
       }
       result.add(api.ChatMessage(role: message.role, parts: parts));

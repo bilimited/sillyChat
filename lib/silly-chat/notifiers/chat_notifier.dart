@@ -12,7 +12,8 @@ import '../models/message.dart';
 import '../models/message_history_graph.dart';
 import '../models/attachment.dart';
 import '../repositories/attachment_repository.dart';
-import '../tools/workspace_tools.dart';
+import '../tools/chat_tools.dart';
+import '../tools/comfy_tools.dart';
 import '../tools/workspace_tool_definitions.dart';
 import 'chat_images.dart';
 import '../repositories/chat_group_repository.dart';
@@ -556,7 +557,17 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         await _publish(repository, withParts(messageState));
       }
 
-      final tools = ref.read(workspaceToolsProvider);
+      final tools = ref.read(chatToolsProvider);
+      final toolImageReferences = <String>{
+        for (final message in original.messages) ...message.attachmentIds,
+        for (final message in original.messages)
+          for (final round in message.parts.whereType<MessageToolRoundPart>())
+            for (var i = 0; i < round.calls.length; i++)
+              ...ComfyTools.resultReferences(
+                round.calls[i].name,
+                round.executions[i],
+              ),
+      };
       final requestMessages = List<api.ChatMessage>.of(hydrated);
       final seenCalls = {
         for (final message in requestMessages)
@@ -570,7 +581,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           final definitions =
               resolved.model.supportsTools == false
                   ? <api.ToolDefinition>[]
-                  : await tools.definitions(targetId);
+                  : await tools.definitions(
+                    targetId,
+                    imageReferences: toolImageReferences,
+                  );
           checkStopped();
           final request = api.ChatRequest(
             model: resolved.model.id,
@@ -710,6 +724,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
             final output = await tools.executeCall(
               targetId,
               call,
+              conversationId: id,
+              imageReferences: toolImageReferences,
               isCancelled: () => _cancelReply,
             );
             round = round.withExecution(
@@ -724,6 +740,12 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
               ),
             );
             parts[roundIndex] = round;
+            if (output['ok'] == true && output['imageReferences'] is List) {
+              for (final reference
+                  in (output['imageReferences'] as List).cast<String>()) {
+                toolImageReferences.add(reference);
+              }
+            }
             await save(); // 已提交的文件操作无论停止与否都保存其结果。
             requestMessages.add(
               api.ChatMessage(

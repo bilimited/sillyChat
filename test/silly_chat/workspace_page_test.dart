@@ -60,7 +60,7 @@ void main() {
     final stopwatch = Stopwatch()..start();
     while (stopwatch.elapsed < const Duration(seconds: 10)) {
       await tester.pump(const Duration(milliseconds: 20));
-      if (done()) {
+      if (done() && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
         await tester.pumpAndSettle();
         return;
       }
@@ -147,7 +147,7 @@ void main() {
             2,
       );
       expect(find.byKey(const ValueKey('目标/a.md')), findsOneWidget);
-      await tester.tap(find.byTooltip('网格显示'));
+      await tester.tap(find.byTooltip('列表显示'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byKey(const ValueKey('目标/a.md')));
       await tester.pumpAndSettle();
@@ -351,7 +351,7 @@ void main() {
         await repository.saveText('正文.md', '正文');
       });
       await launch(tester);
-      await tester.tap(find.byTooltip('网格显示'));
+      expect(find.byTooltip('列表显示'), findsOneWidget);
       await settleIo(
         tester,
         () => container.read(workspaceFileProvider('封面.PNG')).hasValue,

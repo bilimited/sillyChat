@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_example/silly-chat/models/character.dart';
 import 'package:flutter_example/silly-chat/models/chat_group.dart';
+import 'package:flutter_example/silly-chat/models/conversation.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/pages/group/group_list_page.dart';
 import 'package:flutter_example/silly-chat/repositories/entity_repository.dart';
+import 'package:flutter_example/silly-chat/repositories/conversation_repository.dart';
 import 'package:flutter_example/silly-chat/widgets/character_avatar.dart';
 import 'package:flutter_example/silly-chat/widgets/app_sidebar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,7 +51,76 @@ class _PopulatedGroups extends ChatGroupNotifier {
   ]);
 }
 
+class _Conversations extends ConversationNotifier {
+  @override
+  Future<ConversationCatalog> build() async => ConversationCatalog([
+    for (final (id, groupId, day) in [
+      ('other', 'large', 3),
+      ('latest', 'small', 2),
+      ('older', 'small', 1),
+    ])
+      ConversationSummary.fromConversation(
+        GroupConversation(
+          id: id,
+          name: id,
+          groupId: groupId,
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026, 1, day),
+        ),
+      ),
+  ], []);
+}
+
 void main() {
+  for (final groupId in ['small', 'empty']) {
+    testWidgets(
+      'group $groupId opens latest chat or starts its first chat directly',
+      (tester) async {
+        GroupChatSelection? selection;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              charactersProvider.overrideWith(_Characters.new),
+              chatGroupsProvider.overrideWith(_PopulatedGroups.new),
+              conversationsProvider.overrideWith(_Conversations.new),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder:
+                    (context) => Scaffold(
+                      body: TextButton(
+                        onPressed: () async {
+                          selection = await Navigator.of(
+                            context,
+                          ).push<GroupChatSelection>(
+                            MaterialPageRoute(
+                              builder: (_) => const GroupListPage(),
+                            ),
+                          );
+                        },
+                        child: const Text('打开'),
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('打开'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('open-group-chat-$groupId')));
+        await tester.pumpAndSettle();
+        expect(find.byType(GroupListPage), findsNothing);
+        expect(
+          selection,
+          groupId == 'small'
+              ? (groupId: null, conversationId: 'latest')
+              : (groupId: 'empty', conversationId: null),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'new group renders typed members and supports adding and removing',
     (tester) async {

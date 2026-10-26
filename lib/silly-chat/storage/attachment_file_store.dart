@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'data_access.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -16,7 +17,6 @@ class AttachmentFileStore {
 
   final Directory directory;
   late final JsonFileStore _metadata;
-  final _pending = <String, Future<void>>{};
 
   Future<T> _serial<T>(
     AttachmentPurpose purpose,
@@ -24,19 +24,7 @@ class AttachmentFileStore {
     Future<T> Function() action,
   ) {
     JsonFileStore.validateSegment(id);
-    final key = '${purpose.name}/$id';
-    final result = (_pending[key] ?? Future<void>.value()).then(
-      (_) => action(),
-    );
-    final settled = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace __) {},
-    );
-    _pending[key] = settled;
-    settled.then((_) {
-      if (identical(_pending[key], settled)) _pending.remove(key);
-    });
-    return result;
+    return DataAccess.forDirectory(directory.parent).run(action);
   }
 
   File _file(Attachment attachment) => File(

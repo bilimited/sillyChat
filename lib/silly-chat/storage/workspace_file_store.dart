@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'data_access.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -17,7 +18,7 @@ class WorkspaceFileStore {
   late final Directory root;
   late final Directory _recovery;
   bool _initialized = false;
-  Future<void> _pending = Future.value();
+
   static const maxFileBytes = 32 * 1024 * 1024;
 
   /// 使用各平台一致的文件名规则，拒绝 Windows 路径别名和特殊设备名。
@@ -34,7 +35,7 @@ class WorkspaceFileStore {
     Future<T> Function() action, {
     void Function()? authorize,
   }) {
-    final result = _pending.then((_) async {
+    return DataAccess.forDirectory(_dataDirectory).run(() async {
       authorize?.call();
       if (!_initialized) {
         await _dataDirectory.create(recursive: true);
@@ -51,8 +52,6 @@ class WorkspaceFileStore {
       authorize?.call();
       return action();
     });
-    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return result;
   }
 
   Future<void> _ensureDirectory(Directory directory) async {

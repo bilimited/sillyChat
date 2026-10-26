@@ -21,6 +21,9 @@ class MessageBubble extends StatelessWidget {
     this.toolbar,
     this.onTapLink,
     this.child,
+    this.conversationId,
+    this.onReferenceImage,
+    this.onEditCharacter,
   });
 
   final Message message;
@@ -31,6 +34,9 @@ class MessageBubble extends StatelessWidget {
   final Widget? toolbar;
   final ValueChanged<String>? onTapLink;
   final Widget? child;
+  final String? conversationId;
+  final ValueChanged<String>? onReferenceImage;
+  final ValueChanged<Character>? onEditCharacter;
 
   @override
   Widget build(BuildContext context) {
@@ -82,9 +88,22 @@ class MessageBubble extends StatelessWidget {
               : Align(
                 alignment:
                     outgoing ? Alignment.centerRight : Alignment.centerLeft,
-                child: CharacterAvatar(
-                  character: display.character,
-                  radius: appearance.avatarSize / 2,
+                child: Tooltip(
+                  message:
+                      display.character != null && onEditCharacter != null
+                          ? '编辑${display.name}'
+                          : '',
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap:
+                        display.character == null || onEditCharacter == null
+                            ? null
+                            : () => onEditCharacter!(display.character!),
+                    child: CharacterAvatar(
+                      character: display.character,
+                      radius: appearance.avatarSize / 2,
+                    ),
+                  ),
                 ),
               ),
     );
@@ -149,6 +168,8 @@ class MessageBubble extends StatelessWidget {
                                   if (message.parts.isNotEmpty)
                                     MessageContent(
                                       message: message,
+                                      conversationId: conversationId,
+                                      onReferenceImage: onReferenceImage,
                                       showDetails:
                                           display.character
                                               is AssistantCharacter,
