@@ -75,6 +75,7 @@ final class Message {
     required DateTime createdAt,
     this.parentId,
     this.state = MessageState.complete,
+    this.hidden = false,
     this.contextUsage,
     Iterable<String> attachmentIds = const [],
   }) : createdAt = createdAt.toUtc(),
@@ -148,6 +149,9 @@ final class Message {
 
   /// 生成中的检查点和中断输出不作为完整的助手历史发送。
   final MessageState state;
+
+  /// 参与上下文构建，但不出现在消息列表、历史导航或会话摘要中。
+  final bool hidden;
   final MessageContextUsage? contextUsage;
 
   factory Message.fromJson(Map<String, dynamic> json) => Message(
@@ -159,6 +163,7 @@ final class Message {
     ),
     createdAt: DateTime.parse(json['createdAt'] as String),
     state: MessageState.values.byName(json['state'] as String? ?? 'complete'),
+    hidden: json['hidden'] as bool? ?? false,
     contextUsage:
         json['contextUsage'] == null
             ? null
@@ -174,6 +179,7 @@ final class Message {
     'parts': parts.map((p) => p.toJson()).toList(),
     'createdAt': createdAt.toIso8601String(),
     'state': state.name,
+    if (hidden) 'hidden': true,
     if (contextUsage != null) 'contextUsage': contextUsage!.toJson(),
   };
 
@@ -192,6 +198,7 @@ final class Message {
     parentId:
         identical(parentId, _unchanged) ? this.parentId : parentId as String?,
     state: state,
+    hidden: hidden,
     contextUsage: contextUsage,
   );
 }

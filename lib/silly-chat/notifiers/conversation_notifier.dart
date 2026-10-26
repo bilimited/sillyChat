@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/conversation.dart';
+import '../models/character.dart';
 import '../repositories/conversation_repository.dart';
 import 'chat_notifier.dart';
 
@@ -39,14 +40,14 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
 
   Future<DirectConversation> createDirect(
     String name, {
-    required String characterId,
+    String? characterId,
     Iterable<String> lorebookIds = const [],
   }) async {
     final now = DateTime.now().toUtc();
     final conversation = DirectConversation(
       id: const Uuid().v4(),
       name: name,
-      characterId: characterId,
+      characterId: characterId ?? builtInAssistant.id,
       lorebookIds: lorebookIds,
       createdAt: now,
       updatedAt: now,

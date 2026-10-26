@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../notifiers/character_notifier.dart';
+import '../../notifiers/side_chat_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../character/user_character_list_page.dart';
 import '../../widgets/app_sidebar.dart';
@@ -14,14 +15,14 @@ import '../lorebook/lorebook_list_page.dart';
 import '../workspace/workspace_page.dart';
 
 /// 应用导航外壳。聊天窗口只通过回调请求导航，不创建或控制侧边栏。
-class HomePage extends StatefulWidget {
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends ConsumerState<HomePage> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   String? _characterId;
   String? _groupId;
@@ -72,54 +73,27 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _openSideChat(String sourceId, String? assistantId) async {
+    await ref
+        .read(sideChatsProvider.notifier)
+        .open(sourceId, assistantId: assistantId);
+  }
+
+  Future<void> _closeSideChat(String sourceId) async {
+    try {
+      await ref.read(sideChatsProvider.notifier).close(sourceId);
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('关闭侧边聊天失败：$error')));
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    key: _scaffoldKey,
-    // 键盘避让由内部聊天 Scaffold 完成，避免嵌套时重复减去键盘高度。
-    resizeToAvoidBottomInset: false,
-    drawer: AppSidebar(
-      onNewChat: () => _select(),
-      onOpenCharacters: _openCharacters,
-      onOpenGroups: _openGroups,
-      onOpenSettings: _openSettings,
-      userRoleButton: Consumer(
-        builder: (context, ref, _) {
-          final user = ref.watch(activeUserCharacterProvider).asData?.value;
-          return IconButton(
-            key: const ValueKey('open-user-characters'),
-            tooltip: user == null ? '用户角色' : '用户角色：${user.name}',
-            onPressed: () {
-              _scaffoldKey.currentState?.closeDrawer();
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const UserCharacterListPage(),
-                ),
-              );
-            },
-            icon: CharacterAvatar(character: user, radius: 18),
-          );
-        },
-      ),
-      onOpenWorkspace: () {
-        _scaffoldKey.currentState?.closeDrawer();
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const WorkspacePage()));
-      },
-      onOpenLorebooks: () {
-        _scaffoldKey.currentState?.closeDrawer();
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const LorebookListPage()));
-      },
-      history: ConversationHistory(
-        selectedId: _conversationId,
-        onSelected: (id) => _select(conversationId: id),
-        onNewCharacterChat: (id) => _select(characterId: id),
-        onNewGroupChat: (id) => _select(groupId: id),
-      ),
-    ),
-    body: ChatPage(
+  Widget build(BuildContext context) {
+    final sideId = ref.watch(sideChatsProvider)[_conversationId];
+    final mainChat = ChatPage(
       key: ValueKey(_window),
       characterId: _characterId,
       groupId: _groupId,
@@ -127,6 +101,88 @@ class _HomePageState extends State<HomePage> {
       onOpenNavigation: () => _scaffoldKey.currentState?.openDrawer(),
       onChooseCharacter: _openCharacters,
       onConversationCreated: (id) => setState(() => _conversationId = id),
-    ),
-  );
+      onOpenSideChat: _openSideChat,
+    );
+    final sourceId = _conversationId;
+    final sideChat =
+        sideId == null || sourceId == null
+            ? null
+            : PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) _closeSideChat(sourceId);
+              },
+              child: ChatPage(
+                key: ValueKey('side-chat-$sideId'),
+                conversationId: sideId,
+                onCloseSideChat: () => _closeSideChat(sourceId),
+              ),
+            );
+    return Scaffold(
+      key: _scaffoldKey,
+      // 键盘避让由内部聊天 Scaffold 完成，避免嵌套时重复减去键盘高度。
+      resizeToAvoidBottomInset: false,
+      drawer: AppSidebar(
+        onNewChat: () => _select(),
+        onOpenCharacters: _openCharacters,
+        onOpenGroups: _openGroups,
+        onOpenSettings: _openSettings,
+        userRoleButton: Consumer(
+          builder: (context, ref, _) {
+            final user = ref.watch(activeUserCharacterProvider).asData?.value;
+            return IconButton(
+              key: const ValueKey('open-user-characters'),
+              tooltip: user == null ? '用户角色' : '用户角色：${user.name}',
+              onPressed: () {
+                _scaffoldKey.currentState?.closeDrawer();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const UserCharacterListPage(),
+                  ),
+                );
+              },
+              icon: CharacterAvatar(character: user, radius: 18),
+            );
+          },
+        ),
+        onOpenWorkspace: () {
+          _scaffoldKey.currentState?.closeDrawer();
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const WorkspacePage()));
+        },
+        onOpenLorebooks: () {
+          _scaffoldKey.currentState?.closeDrawer();
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const LorebookListPage()));
+        },
+        history: ConversationHistory(
+          selectedId: _conversationId,
+          onSelected: (id) => _select(conversationId: id),
+          onNewCharacterChat: (id) => _select(characterId: id),
+          onNewGroupChat: (id) => _select(groupId: id),
+        ),
+      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 900;
+          return Row(
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [mainChat, if (!wide && sideChat != null) sideChat],
+                ),
+              ),
+              if (wide && sideChat != null) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(width: 420, child: sideChat),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

@@ -61,9 +61,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
   }
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
   @override
-  Set<int> get supportedVersions => const {6, 7, 8, 9, 10};
+  Set<int> get supportedVersions => const {6, 7, 8, 9, 10, 11};
   @override
   Conversation decode(Map<String, dynamic> json) {
     if ((json['schemaVersion'] as int) < 9 && json['mode'] == 'group') {
@@ -257,8 +257,10 @@ class ConversationRepository extends EntityRepository<Conversation> {
   });
 
   @override
-  Future<void> save(Conversation entity) =>
-      _mutate(entity.id, () => super.save(entity), entity);
+  Future<void> save(Conversation entity) {
+    if (isSideChatId(entity.id)) throw StateError('侧边聊天不能写入会话文件');
+    return _mutate(entity.id, () => super.save(entity), entity);
+  }
 
   @override
   Future<void> delete(String id) => _mutate(id, () => super.delete(id), null);

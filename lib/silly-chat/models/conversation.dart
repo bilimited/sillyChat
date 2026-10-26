@@ -4,6 +4,9 @@ import 'named_entity.dart';
 
 enum ConversationMode { direct, group }
 
+/// 保留的运行时 ID 前缀，使会话用途不依赖页面或绑定 provider 的生命周期。
+bool isSideChatId(String id) => id.startsWith('side_');
+
 sealed class Conversation extends NamedEntity {
   Conversation({
     required super.id,
@@ -29,6 +32,9 @@ sealed class Conversation extends NamedEntity {
 
   /// 页面和上下文构建器始终使用这一份不可变的当前路径。
   List<Message> get messages => history.messages;
+  late final List<Message> visibleMessages = List.unmodifiable(
+    messages.where((message) => !message.hidden),
+  );
   final List<String> lorebookIds;
 
   ConversationMode get mode;
@@ -239,14 +245,14 @@ final class ConversationSummary extends NamedEntity {
       characterIds = List.unmodifiable(conversation.characterIds),
       groupId = conversation is GroupConversation ? conversation.groupId : null,
       updatedAt = conversation.updatedAt,
-      messageCount = conversation.messages.length,
+      messageCount = conversation.visibleMessages.length,
       lastMessage =
-          conversation.messages.isEmpty
+          conversation.visibleMessages.isEmpty
               ? null
               : String.fromCharCodes(
-                _previewText(conversation.messages.last).runes.take(160),
+                _previewText(conversation.visibleMessages.last).runes.take(160),
               ),
-      firstUserMessage = _firstUserMessage(conversation.messages),
+      firstUserMessage = _firstUserMessage(conversation.visibleMessages),
       super(id: conversation.id, name: conversation.name);
 
   final ConversationMode mode;

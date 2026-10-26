@@ -40,6 +40,7 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (message.hidden) return const SizedBox.shrink();
     final display =
         presentation ??
         MessagePresentation.resolve(

@@ -14,6 +14,31 @@ class CharacterRepository extends EntityRepository<Character> {
   CharacterRepository(JsonFileStore store) : super(store, 'characters');
 
   @override
+  Future<Character?> get(String id) async =>
+      id == builtInAssistant.id ? builtInAssistant : await super.get(id);
+
+  @override
+  Future<EntityCollection<Character>> list() async {
+    final collection = await super.list();
+    return EntityCollection([
+      builtInAssistant,
+      ...collection.items.where((character) => !character.isBuiltIn),
+    ], collection.issues);
+  }
+
+  @override
+  Future<void> save(Character entity) {
+    if (entity.isBuiltIn) throw StateError('内置助手不能修改');
+    return super.save(entity);
+  }
+
+  @override
+  Future<void> delete(String id) {
+    if (id == builtInAssistant.id) throw StateError('内置助手不能删除');
+    return super.delete(id);
+  }
+
+  @override
   int get schemaVersion => 5;
 
   @override

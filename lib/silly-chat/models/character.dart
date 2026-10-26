@@ -5,6 +5,12 @@ enum CharacterKind { assistant, roleplay }
 
 enum CharacterUsage { regular, user }
 
+/// 固定身份，不依赖角色文件，普通聊天未选择助手时使用。
+final builtInAssistant = AssistantCharacter(
+  id: 'builtin_assistant',
+  name: '内置助手',
+);
+
 /// 两类角色的共同身份；不包含预设绑定或 API 消息角色。
 sealed class Character extends NamedEntity {
   Character({
@@ -22,6 +28,7 @@ sealed class Character extends NamedEntity {
   CharacterKind get kind;
   ToolPermissions get toolPermissions;
   bool get isUser => false;
+  bool get isBuiltIn => id == builtInAssistant.id;
 
   factory Character.fromJson(Map<String, dynamic> json) =>
       switch (json['kind']) {

@@ -159,12 +159,17 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage>
                                     ),
                                     subtitle: Text(
                                       description.trim().isEmpty
-                                          ? '点击编辑$label'
+                                          ? character.isBuiltIn
+                                              ? '默认助手 · 无角色提示词'
+                                              : '点击编辑$label'
                                           : description,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    onTap: () => _edit(kind, character),
+                                    onTap:
+                                        character.isBuiltIn
+                                            ? null
+                                            : () => _edit(kind, character),
                                     trailing: IconButton(
                                       tooltip: '与 ${character.name} 聊天',
                                       icon: const Icon(

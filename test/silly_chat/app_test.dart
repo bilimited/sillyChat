@@ -104,7 +104,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .toList(),
       ),
     );
@@ -153,7 +153,7 @@ void main() {
     tester,
   ) async {
     await launch(tester);
-    expect(find.text('开始一段新的对话'), findsOneWidget);
+    expect(find.text('与 内置助手 聊聊'), findsOneWidget);
     await openCharacters(tester);
     expect(find.widgetWithText(AppBar, '角色与助手'), findsOneWidget);
     expect(find.text('还没有角色'), findsOneWidget);
@@ -175,7 +175,7 @@ void main() {
                 .read(charactersProvider)
                 .requireValue
                 .items
-                .where((c) => !c.isUser)
+                .where((c) => !c.isUser && !c.isBuiltIn)
                 .single
             as RoleplayCharacter;
     expect(character.brief, '住在雾林小镇的旅人');
@@ -213,7 +213,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single;
     expect(assistant, isA<AssistantCharacter>());
     expect(assistant.prompt, '帮助整理写作思路');
@@ -250,7 +250,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .toolPermissions
             .allTools,
@@ -276,7 +276,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .toolPermissions
             .toJson(),
@@ -309,7 +309,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .toolPermissions
             .allTools,
@@ -385,7 +385,7 @@ void main() {
           .read(charactersProvider)
           .requireValue
           .items
-          .where((c) => !c.isUser)
+          .where((c) => !c.isUser && !c.isBuiltIn)
           .single
           .name,
       '原名字',
@@ -432,7 +432,7 @@ void main() {
           .read(charactersProvider)
           .requireValue
           .items
-          .where((c) => !c.isUser),
+          .where((c) => !c.isUser && !c.isBuiltIn),
       isEmpty,
     );
     repository.failSave = false;
@@ -442,7 +442,7 @@ void main() {
           .read(charactersProvider)
           .requireValue
           .items
-          .where((c) => !c.isUser)
+          .where((c) => !c.isUser && !c.isBuiltIn)
           .single
           .prompt,
       '保留这段输入',

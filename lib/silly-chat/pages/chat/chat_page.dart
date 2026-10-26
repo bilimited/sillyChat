@@ -20,6 +20,7 @@ import '../../notifiers/character_notifier.dart';
 import '../../notifiers/lorebook_context.dart';
 import '../../notifiers/lorebook_notifier.dart';
 import '../../notifiers/chat_notifier.dart';
+import '../../notifiers/side_chat_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import '../../notifiers/chat_reply_state.dart';
 import '../../notifiers/conversation_notifier.dart';
@@ -48,6 +49,8 @@ class ChatPage extends ConsumerStatefulWidget {
     this.onOpenNavigation,
     this.onChooseCharacter,
     this.onConversationCreated,
+    this.onOpenSideChat,
+    this.onCloseSideChat,
     this.localSender = const UserSender(),
     this.messageBodyStyle,
     this.showMessageAvatars = true,
@@ -60,6 +63,9 @@ class ChatPage extends ConsumerStatefulWidget {
   final VoidCallback? onOpenNavigation;
   final VoidCallback? onChooseCharacter;
   final ValueChanged<String>? onConversationCreated;
+  final Future<void> Function(String sourceId, String? assistantId)?
+  onOpenSideChat;
+  final VoidCallback? onCloseSideChat;
 
   /// 当前展示视角；不改变消息身份或发送/生成业务规则。
   final MessageSender localSender;
@@ -82,8 +88,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
+  bool _openingSideChat = false;
+  bool get _sideChat =>
+      _conversationId != null &&
+      ref.read(sideChatsProvider).containsValue(_conversationId);
 
   void _editCharacter(Character character) {
+    if (character.isBuiltIn) return;
     Navigator.of(context).push<Character>(
       MaterialPageRoute(
         builder:
@@ -121,6 +132,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       widget.onConversationCreated?.call(conversation.id);
     }
     return conversation.id;
+  }
+
+  Future<void> _openSideChat(
+    Character? character,
+    ChatGroup? group,
+    String? assistantId,
+  ) async {
+    if (_openingSideChat) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    setState(() => _openingSideChat = true);
+    try {
+      final id = await _ensureConversation(container, character, group);
+      await widget.onOpenSideChat?.call(id, assistantId);
+    } catch (error) {
+      _notice('无法打开侧边聊天：$error');
+    } finally {
+      if (mounted) setState(() => _openingSideChat = false);
+    }
   }
 
   @override
@@ -520,15 +549,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return MessageToolbar(
       busy: _changingMessage || _sending || generating,
       onCopy: () => _copy(message),
-      onEdit: canEdit ? () => _edit(message) : null,
+      onEdit: canEdit && !_sideChat ? () => _edit(message) : null,
       onRewind:
-          canRewind
+          canRewind && !_sideChat
               ? () => _changeMessage((chat) async {
                 await chat.moveTo(message.id);
                 if (mounted) setState(() => _selectedMessageId = null);
               })
               : null,
-      onRetry: canRetry ? () => _retryReply(message.id) : null,
+      onRetry: canRetry && !_sideChat ? () => _retryReply(message.id) : null,
     );
   }
 
@@ -656,6 +685,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 ? '历史消息仍会保留，可以选择其他角色开始新的聊天。'
                 : character == null
                 ? '选择角色或助手，开始聊天。'
+                : _sideChat
+                ? '已继承来源聊天的上下文，关闭此窗口后内容自动销毁。'
                 : '发送消息后将自动回复，聊天记录保存在本机。',
             textAlign: TextAlign.center,
           ),
@@ -789,6 +820,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    final sideChat = ref
+        .watch(sideChatsProvider)
+        .containsValue(_conversationId);
     final characters = ref.watch(charactersProvider);
     final boundLorebookIds = ref.watch(characterBoundLorebookIdsProvider);
     final byId = {
@@ -818,7 +852,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final characterId =
         conversation != null
             ? conversation.targetCharacterId
-            : widget.characterId;
+            : widget.characterId ?? (isGroup ? null : builtInAssistant.id);
     final character = byId[characterId];
     final ready =
         isGroup
@@ -853,10 +887,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         '角色信息加载失败，请重试。',
         onRetry: () => ref.invalidate(charactersProvider),
       );
-    } else if (conversation == null || conversation.messages.isEmpty) {
+    } else if (conversation == null || conversation.visibleMessages.isEmpty) {
       body = isGroup ? _emptyGroup(group) : _empty(character, missing: missing);
     } else {
-      final messages = conversation.messages;
+      final messages = conversation.visibleMessages;
       final lastUserIndex = messages.lastIndexWhere(
         (m) => m.sender is UserSender,
       );
@@ -948,7 +982,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 message: '编辑${character.name}',
                 child: InkWell(
                   customBorder: const CircleBorder(),
-                  onTap: () => _editCharacter(character),
+                  onTap:
+                      character.isBuiltIn
+                          ? null
+                          : () => _editCharacter(character),
                   child: CharacterAvatar(character: character, radius: 18),
                 ),
               ),
@@ -956,7 +993,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             ],
             Expanded(
               child: Text(
-                isGroup
+                sideChat
+                    ? '侧边聊天 · ${character?.name ?? '助手'}'
+                    : isGroup
                     ? group?.name ?? conversation?.name ?? '群聊'
                     : character?.name ?? conversation?.name ?? '新聊天',
                 maxLines: 1,
@@ -966,28 +1005,53 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: '聊天历史',
-            onPressed: conversation == null || busy ? null : _openHistory,
-            icon: const Icon(Icons.history_rounded),
-          ),
+          if (!sideChat)
+            IconButton(
+              tooltip: '聊天历史',
+              onPressed: conversation == null || busy ? null : _openHistory,
+              icon: const Icon(Icons.history_rounded),
+            ),
           IconButton(
             tooltip: '聊天信息',
             onPressed: () => _openChatInfo(conversation, character),
             icon: const Icon(Icons.info_outline_rounded),
           ),
-          const IconButton(
-            tooltip: '打开侧边栏',
-            onPressed: null,
-            icon: Icon(Icons.view_sidebar_outlined),
-          ),
+          if (!sideChat && widget.onOpenSideChat != null)
+            PopupMenuButton<String>(
+              key: const ValueKey('open-side-chat'),
+              tooltip: '打开侧边聊天',
+              enabled: !_openingSideChat && ready,
+              icon: const Icon(Icons.view_sidebar_outlined),
+              onSelected:
+                  (assistantId) => _openSideChat(character, group, assistantId),
+              itemBuilder:
+                  (_) => [
+                    for (final assistant
+                        in byId.values.whereType<AssistantCharacter>())
+                      PopupMenuItem(
+                        value: assistant.id,
+                        child: Text(
+                          assistant.isBuiltIn
+                              ? '打开侧边聊天（内置助手）'
+                              : '使用 ${assistant.name}',
+                        ),
+                      ),
+                  ],
+            ),
+          if (widget.onCloseSideChat != null)
+            IconButton(
+              key: const ValueKey('close-side-chat'),
+              tooltip: '关闭并销毁侧边聊天',
+              onPressed: widget.onCloseSideChat,
+              icon: const Icon(Icons.close_rounded),
+            ),
         ],
       ),
       body: SafeArea(
         top: false,
         child: Column(
           children: [
-            const ConversationIndexWarning(),
+            if (!sideChat) const ConversationIndexWarning(),
             if (isGroup && group == null)
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -1040,20 +1104,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                                 ),
                               ),
                             ),
-                            TextButton(
-                              key: const ValueKey('retry-reply'),
-                              onPressed:
-                                  busy ||
-                                          (isGroup &&
-                                              conversation
-                                                      ?.messages
-                                                      .lastOrNull
-                                                      ?.sender
-                                                  is! CharacterSender)
-                                      ? null
-                                      : () => _retryReply(reply.retryMessageId),
-                              child: const Text('重试回复'),
-                            ),
+                            if (!sideChat)
+                              TextButton(
+                                key: const ValueKey('retry-reply'),
+                                onPressed:
+                                    busy ||
+                                            (isGroup &&
+                                                conversation
+                                                        ?.messages
+                                                        .lastOrNull
+                                                        ?.sender
+                                                    is! CharacterSender)
+                                        ? null
+                                        : () =>
+                                            _retryReply(reply.retryMessageId),
+                                child: const Text('重试回复'),
+                              ),
                           ],
                         ),
                       InputAutocomplete<Lorebook>(

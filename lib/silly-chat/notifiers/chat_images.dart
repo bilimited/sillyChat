@@ -38,11 +38,34 @@ class ChatImages {
   ChatImages(this.ref);
   final Ref ref;
   static const _prefix = 'sillychat-attachment:';
+  final _temporary = <String, Map<String, ImageDraft>>{};
+
+  static String? referenceId(api.ImagePart part) =>
+      part.url.startsWith(_prefix) ? part.url.substring(_prefix.length) : null;
+
+  void retainTemporary(String conversationId, Iterable<ImageDraft> images) {
+    final owned = _temporary.putIfAbsent(conversationId, () => {});
+    for (final image in images) {
+      owned[image.reference] = image;
+    }
+  }
+
+  void releaseTemporary(String conversationId, {bool invalidate = true}) {
+    final removed = _temporary.remove(conversationId);
+    if (!invalidate) return;
+    for (final reference in removed?.keys ?? <String>[]) {
+      ref.invalidate(chatImageProvider(reference));
+    }
+  }
 
   static api.ImagePart reference(String id) => api.ImagePart.url('$_prefix$id');
 
   Future<ImageDraft> read(String reference) async {
     ImageReference.validate(reference);
+    for (final owned in _temporary.values) {
+      final image = owned[reference];
+      if (image != null) return image;
+    }
     final path = ImageReference.workspacePath(reference);
     if (path != null) {
       try {

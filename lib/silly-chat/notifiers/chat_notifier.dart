@@ -16,6 +16,7 @@ import '../tools/chat_tools.dart';
 import '../tools/comfy_tools.dart';
 import '../tools/workspace_tool_definitions.dart';
 import 'chat_images.dart';
+import 'chat_reference.dart';
 import '../repositories/chat_group_repository.dart';
 import '../repositories/character_repository.dart';
 import '../repositories/conversation_repository.dart';
@@ -25,6 +26,7 @@ import 'character_notifier.dart';
 import 'chat_connection.dart';
 import 'chat_context.dart';
 import 'chat_reply_state.dart';
+import 'side_chat_notifier.dart';
 import 'preset_notifier.dart';
 import 'lorebook_notifier.dart';
 import 'lorebook_context.dart';
@@ -76,6 +78,7 @@ Future<ChatContextResult> _buildReplyContext(
   String? replyCharacterId,
   String? regenerateMessageId,
   RoleplayCharacter? userCharacter,
+  bool labelSenders = false,
 }) async {
   final collection = await ref.read(charactersProvider.future);
   userCharacter ??= ref.read(activeUserCharacterProvider).requireValue;
@@ -124,6 +127,7 @@ Future<ChatContextResult> _buildReplyContext(
     globalLorebookIds: settings.globalLorebookIds,
     lorebooks: lorebooks,
     evaluate: ref.read(lorebookEvaluatorProvider),
+    labelSenders: labelSenders,
   );
 }
 
@@ -187,22 +191,35 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   final String id;
   Future<void> _pending = Future<void>.value();
   late Future<ConversationRepository> _repository;
+  bool _temporary = false;
+  bool _closing = false;
+  Future<void>? _replyTask;
   bool _replyBusy = false;
   bool _cancelReply = false;
   api.ChatHandle? _handle;
 
   @override
   Future<Conversation?> build() {
+    _temporary = isSideChatId(id);
+    final images = ref.read(chatImagesProvider);
+    ref.onDispose(() {
+      _handle?.cancel();
+      if (_temporary) images.releaseTemporary(id, invalidate: false);
+    });
+    if (_temporary) return Future.value(null);
     _repository = ref.watch(conversationRepositoryProvider.future);
-    ref.onDispose(() => _handle?.cancel());
     return _repository.then((repository) => repository.get(id));
   }
 
-  Future<T> _serial<T>(Future<T> Function(ConversationRepository) action) {
+  Future<T> _serial<T>(Future<T> Function() action) {
+    if (_closing) return Future.error(StateError('侧边聊天已关闭'));
     if (_replyBusy) return Future.error(StateError('请先停止当前回复，再修改会话'));
     // 在排队前保活，调用方无需依赖页面继续存在来完成保存。
     final link = ref.keepAlive();
-    final result = _pending.then((_) async => action(await _repository));
+    final result = _pending.then((_) async {
+      if (!_temporary) await _repository;
+      return action();
+    });
     _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     return result.whenComplete(link.close);
   }
@@ -210,12 +227,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<Conversation> _current() async =>
       await future ?? (throw StateError('会话不存在: $id'));
 
-  Future<void> _publish(
-    ConversationRepository repository,
-    Conversation next,
-  ) async {
+  Future<void> _publish(Conversation next) async {
+    if (_closing || !ref.mounted) return;
+    if (_temporary) {
+      state = AsyncData(next);
+      return;
+    }
     try {
-      await repository.save(next);
+      await (await _repository).save(next);
     } on ConversationIndexException {
       // 正文已经提交。通过摘要状态展示可重试警告，不让调用方重复发送或编辑。
     }
@@ -233,7 +252,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     }
   }
 
-  Future<void> create(Conversation conversation) => _serial((repository) async {
+  Future<void> create(Conversation conversation) => _serial(() async {
+    if (_temporary) throw StateError('请通过侧边聊天入口创建临时会话');
     if (await future != null) throw StateError('会话已存在: $id');
     if (conversation.id != id) throw ArgumentError('会话 ID 与状态 ID 不一致');
     if (conversation.name.trim().isEmpty) throw ArgumentError('会话名称不能为空');
@@ -248,30 +268,95 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     for (final bookId in conversation.lorebookIds) {
       await _checkLorebookActivation(bookId);
     }
-    await _publish(repository, conversation);
+    await _publish(conversation);
   });
 
-  Future<void> rename(String name) => _serial((repository) async {
+  Future<void> createSideChat(String sourceId, {required String assistantId}) =>
+      _serial(() async {
+        if (!_temporary || sourceId == id || isSideChatId(sourceId)) {
+          throw StateError('不能从侧边聊天创建侧边聊天');
+        }
+        if (await future != null) throw StateError('侧边聊天已存在');
+        final assistant = await (await ref.read(
+          characterRepositoryProvider.future,
+        )).get(assistantId);
+        if (assistant is! AssistantCharacter) throw StateError('请选择助手');
+        final source = await ref.read(chatProvider(sourceId).future);
+        if (source == null) throw StateError('来源会话不存在');
+        String? replyCharacterId;
+        if (source is GroupConversation && source.targetCharacterId == null) {
+          final group = await (await ref.read(
+            chatGroupRepositoryProvider.future,
+          )).get(source.groupId);
+          replyCharacterId = group?.memberCharacterIds.firstOrNull;
+        }
+        final context = await _buildReplyContext(
+          ref,
+          source,
+          replyCharacterId: replyCharacterId,
+          labelSenders: true,
+        );
+        final parts = await buildChatReference(
+          source,
+          context.messages,
+          ref.read(chatImagesProvider),
+          id,
+        );
+        final now = DateTime.now().toUtc();
+        await _publish(
+          DirectConversation(
+            id: id,
+            name: '侧边聊天',
+            characterId: assistant.id,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+              Message(
+                id: const Uuid().v4(),
+                sender: const UserSender(),
+                parts: parts,
+                createdAt: now,
+                hidden: true,
+              ),
+            ],
+          ),
+        );
+      });
+
+  /// 显式关闭才取消任务；切换主聊天只移除页面订阅。
+  Future<void> closeSideChat() async {
+    if (!_temporary) throw StateError('不是侧边聊天');
+    _closing = true;
+    stopReply();
+    await _replyTask;
+    await _pending;
+    if (ref.mounted) {
+      state = const AsyncData(null);
+      ref.read(chatImagesProvider).releaseTemporary(id);
+    }
+  }
+
+  void _requireHistoryChanges() {
+    if (_temporary) throw StateError('侧边聊天不支持编辑、分支或重试');
+  }
+
+  Future<void> rename(String name) => _serial(() async {
     if (name.trim().isEmpty) throw ArgumentError('会话名称不能为空');
     final current = await _current();
-    await _publish(
-      repository,
-      current.copyWith(name: name, updatedAt: DateTime.now()),
-    );
+    await _publish(current.copyWith(name: name, updatedAt: DateTime.now()));
   });
 
   Future<void> setLorebookIds(Iterable<String> ids) {
     final snapshot = List<String>.of(ids);
-    return _serial((repository) async {
+    return _serial(() async {
       final current = await _current();
       await _publish(
-        repository,
         current.copyWith(lorebookIds: snapshot, updatedAt: DateTime.now()),
       );
     });
   }
 
-  Future<void> deactivateLorebook(String bookId) => _serial((repository) async {
+  Future<void> deactivateLorebook(String bookId) => _serial(() async {
     final current = await _current();
     final settings = await ref.read(settingsProvider.future);
     final characters = await ref.read(characterRepositoryProvider.future);
@@ -284,7 +369,6 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       throw StateError('全局或角色激活的世界书无法在聊天中停用');
     }
     await _publish(
-      repository,
       current.copyWith(
         lorebookIds: current.lorebookIds.where((id) => id != bookId),
         updatedAt: DateTime.now(),
@@ -303,12 +387,11 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     }
   }
 
-  Future<void> activateLorebook(String bookId) => _serial((repository) async {
+  Future<void> activateLorebook(String bookId) => _serial(() async {
     final current = await _current();
     await _checkLorebookActivation(bookId);
     if (current.lorebookIds.contains(bookId)) return;
     await _publish(
-      repository,
       current.copyWith(
         lorebookIds: [...current.lorebookIds, bookId],
         updatedAt: DateTime.now(),
@@ -321,7 +404,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     String content, {
     List<String> attachmentIds = const [],
     List<ImageDraft> images = const [],
-  }) => _serial((repository) async {
+  }) => _serial(() async {
     final current = await _current();
     await ref.read(charactersProvider.future);
     final user = ref.read(activeUserCharacterProvider).requireValue;
@@ -332,7 +415,6 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       null,
     );
     final message = await _add(
-      repository,
       current,
       UserSender(user.id),
       content,
@@ -354,7 +436,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     String content, {
     List<ImageDraft> images = const [],
     String? approvedImageModelKey,
-  }) => _changeAndReply((repository, user) async {
+  }) => _changeAndReply((user) async {
     final current = await _current();
     await _saveImages(
       images,
@@ -366,7 +448,6 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       approvedImageModelKey,
     );
     await _add(
-      repository,
       current,
       UserSender(user.id),
       content,
@@ -393,6 +474,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           );
     final uploads =
         images.where((image) => image.workspacePath == null).toList();
+    if (_temporary) {
+      ref.read(chatImagesProvider).retainTemporary(id, uploads);
+      return;
+    }
     if (uploads.isEmpty) return;
     final attachments = await ref.read(attachmentRepositoryProvider.future);
     for (final image in uploads) {
@@ -403,16 +488,17 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   /// 保存与随后的生成占用同一个队列项。调用方在消息落盘后返回，
   /// 生成在后台继续；中间不会插入回溯、发送或另一轮生成。
   Future<T> _changeAndReply<T>(
-    Future<T> Function(ConversationRepository, RoleplayCharacter) change, {
+    Future<T> Function(RoleplayCharacter) change, {
     String? approvedImageModelKey,
   }) {
+    if (_closing) return Future.error(StateError('侧边聊天已关闭'));
     if (_replyBusy) return Future.error(StateError('请先停止当前回复，再修改会话'));
     final committed = Completer<void>();
     late T result;
     unawaited(
       _runReply(
-        prepare: (repository, user) async {
-          result = await change(repository, user);
+        prepare: (user) async {
+          result = await change(user);
         },
         committed: committed,
         approvedImageModelKey: approvedImageModelKey,
@@ -433,6 +519,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     String? regenerateMessageId,
     String? approvedImageModelKey,
   }) {
+    _requireHistoryChanges();
     return _runReply(
       replyCharacterId: replyCharacterId,
       regenerateMessageId: regenerateMessageId,
@@ -444,9 +531,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     String? replyCharacterId,
     String? regenerateMessageId,
     String? approvedImageModelKey,
-    Future<void> Function(ConversationRepository, RoleplayCharacter)? prepare,
+    Future<void> Function(RoleplayCharacter)? prepare,
     Completer<void>? committed,
   }) {
+    if (_closing) return Future.error(StateError('侧边聊天已关闭'));
     if (_replyBusy) return Future.value();
     // 订阅使请求状态与本会话一起保活，而不是把所有历史会话常驻内存。
     final generationLink = ref.keepAlive();
@@ -462,10 +550,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     var finalStatus = previousStatus;
     Object? prepareError;
     StackTrace? prepareStack;
-    final operation = _serial((repository) async {
+    final operation = _serial(() async {
       await ref.read(charactersProvider.future);
       final user = ref.read(activeUserCharacterProvider).requireValue;
-      await prepare?.call(repository, user);
+      await prepare?.call(user);
       prepared = true;
       committed?.complete();
       final original = await _current();
@@ -547,14 +635,15 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       void preview() {
         if (parts.isEmpty && contextUsage == null) return;
         retryId = messageId;
-        if (ref.mounted) state = AsyncData(withParts(MessageState.incomplete));
+        if (ref.mounted && !_closing)
+          state = AsyncData(withParts(MessageState.incomplete));
       }
 
       Future<void> save([
         MessageState messageState = MessageState.incomplete,
       ]) async {
         preview();
-        await _publish(repository, withParts(messageState));
+        await _publish(withParts(messageState));
       }
 
       final tools = ref.read(chatToolsProvider);
@@ -783,7 +872,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     });
     // _serial 已入队；从这一刻拒绝外部修改，直到终态保存完成。
     _replyBusy = true;
-    return operation
+    return _replyTask = operation
         .then<void>(
           (_) {
             finalStatus = const ChatReplyState();
@@ -821,7 +910,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
 
   /// 手动提交一条完整角色消息；自动生成通过 generateReply 写入。
   Future<Message> addCharacterMessage(String characterId, String content) =>
-      _serial((repository) async {
+      _serial(() async {
+        _requireHistoryChanges();
         final current = await _current();
         final memberIds =
             current is GroupConversation
@@ -832,15 +922,15 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
                 : current.characterIds;
         if (!memberIds.contains(characterId)) throw StateError('发送者不是会话成员');
         await _checkCharacters([characterId]);
-        return _add(repository, current, CharacterSender(characterId), content);
+        return _add(current, CharacterSender(characterId), content);
       });
 
   Future<Message> _add(
-    ConversationRepository repository,
     Conversation current,
     MessageSender sender,
     String content, {
     List<String> attachmentIds = const [],
+    bool hidden = false,
   }) async {
     if (content.trim().isEmpty && attachmentIds.isEmpty)
       throw ArgumentError('消息内容不能为空');
@@ -853,9 +943,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       content: content,
       createdAt: now,
       attachmentIds: attachmentIds,
+      hidden: hidden,
     );
     await _publish(
-      repository,
       current.copyWith(
         history: current.history.append(message),
         updatedAt: now,
@@ -863,6 +953,20 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     );
     return message;
   }
+
+  /// 额外上下文与普通消息使用相同的持久化、路径和版本规则。
+  Future<Message> addHiddenMessage(
+    String content, {
+    List<String> attachmentIds = const [],
+  }) => _serial(
+    () async => _add(
+      await _current(),
+      const UserSender(),
+      content,
+      attachmentIds: attachmentIds,
+      hidden: true,
+    ),
+  );
 
   /// 单聊编辑最新用户消息并自动回复；群聊编辑末条普通消息，只保存新分支。
   /// 旧输入和原回复留在树中，API 失败不使调用方重复提交编辑。
@@ -873,19 +977,20 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     List<ImageDraft> images = const [],
     String? approvedImageModelKey,
   }) async {
-    Future<Message> change(
-      ConversationRepository repository,
-      RoleplayCharacter? user,
-    ) async {
+    _requireHistoryChanges();
+    Future<Message> change(RoleplayCharacter? user) async {
       final current = await _current();
       final index =
           current is GroupConversation
               ? current.messages.length - 1
-              : current.messages.lastIndexWhere((m) => m.sender is UserSender);
+              : current.messages.lastIndexWhere(
+                (m) => !m.hidden && m.sender is UserSender,
+              );
       if (index < 0 || current.messages[index].id != messageId) {
         throw StateError('只能编辑当前路径最新的可编辑消息，请先回溯');
       }
       final original = current.messages[index];
+      if (original.hidden) throw StateError('隐形消息不能编辑');
       if (original.parts.any((part) => part is MessageToolRoundPart)) {
         throw StateError('工具调用记录不能作为普通消息编辑');
       }
@@ -900,20 +1005,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         withImageDraftMessage(base, content, ids),
         approvedImageModelKey,
       );
-      return _add(
-        repository,
-        base,
-        original.sender,
-        content,
-        attachmentIds: ids,
-      );
+      return _add(base, original.sender, content, attachmentIds: ids);
     }
 
     final link = ref.keepAlive();
     try {
       if (await _current() is GroupConversation) {
-        return await _serial((repository) async {
-          final message = await change(repository, null);
+        return await _serial(() async {
+          final message = await change(null);
           ref
               .read(chatReplyProvider(id).notifier)
               .update(const ChatReplyState());
@@ -930,11 +1029,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   }
 
   /// 只移动指针，不修改节点。保存失败时仍停留在原路径。
-  Future<void> moveTo(String? nodeId) => _serial((repository) async {
+  Future<void> moveTo(String? nodeId) => _serial(() async {
+    _requireHistoryChanges();
     final current = await _current();
+    if (nodeId != null && current.history.nodes[nodeId]?.hidden == true) {
+      throw StateError('不能回溯到隐形消息');
+    }
     if (nodeId == current.history.cursorNodeId) return;
     await _publish(
-      repository,
       current.copyWith(
         history: current.history.moveTo(nodeId),
         updatedAt: DateTime.now(),
@@ -953,26 +1055,36 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     }
   }
 
-  Future<void> delete() => _serial((repository) async {
-    // 等待首次加载，避免旧快照在删除后重新发布；损坏文件仍允许明确删除。
+  Future<void> delete() async {
+    if (_temporary) throw StateError('请关闭侧边聊天');
+    final link = ref.keepAlive();
     try {
-      await future;
-    } catch (_) {}
-    try {
-      await repository.delete(id);
-    } on ConversationIndexException {
-      // 删除已提交，索引失败单独报告。
+      await ref.read(sideChatsProvider.notifier).close(id);
+      await _serial(() async {
+        // 等待首次加载，避免旧快照在删除后重新发布；损坏文件仍允许明确删除。
+        try {
+          await future;
+        } catch (_) {}
+        try {
+          await (await _repository).delete(id);
+        } on ConversationIndexException {
+          // 删除已提交，索引失败单独报告。
+        }
+        await ref.read(conversationsProvider.notifier).refresh();
+        state = const AsyncData(null);
+      });
+    } finally {
+      link.close();
     }
-    await ref.read(conversationsProvider.notifier).refresh();
-    state = const AsyncData(null);
-  });
+  }
 
-  Future<void> reload() => _serial((repository) async {
+  Future<void> reload() => _serial(() async {
+    if (_temporary) return;
     try {
       await future;
     } catch (_) {}
     try {
-      state = AsyncData(await repository.get(id));
+      state = AsyncData(await (await _repository).get(id));
     } catch (error, stackTrace) {
       state = AsyncError(error, stackTrace);
       rethrow;

@@ -148,6 +148,7 @@ ChatContextResult buildChatContextResult({
   Preset? preset,
   DateTime? now,
   api.ChatPart Function(String id)? imageForId,
+  bool labelSenders = false,
   Iterable<ResolvedLorebookEntry> lorebookEntries = const [],
 }) {
   final selected = selectChatHistory(
@@ -238,7 +239,9 @@ ChatContextResult buildChatContextResult({
         replayTools: target is AssistantCharacter,
         imageForId: imageForId,
         prefix:
-            isGroup && !isTarget(message.sender)
+            labelSenders
+                ? '[${nameOf(message.sender)}｜${keyOf(message.sender)}]\n'
+                : isGroup && !isTarget(message.sender)
                 ? '[${nameOf(message.sender)}]\n'
                 : '',
       ),

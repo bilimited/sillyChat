@@ -66,6 +66,7 @@ Future<ChatContextResult> buildLorebookChatContext({
   Preset? preset,
   DateTime? now,
   api.ChatPart Function(String id)? imageForId,
+  bool labelSenders = false,
   LorebookEvaluator evaluate = evaluateLorebookEntries,
 }) async {
   final requestTime = now ?? DateTime.now();
@@ -118,6 +119,7 @@ Future<ChatContextResult> buildLorebookChatContext({
     preset: preset,
     now: requestTime,
     imageForId: imageForId,
+    labelSenders: labelSenders,
     lorebookEntries: entries,
   );
   return ChatContextResult(

@@ -37,6 +37,24 @@ class HistoryGraphRow {
 /// 随插入平移，已结束的轨道可重用。非递归遍历，长直线历史只占一轨。
 class MessageHistoryGraph {
   MessageHistoryGraph(MessageHistory history) {
+    // 隐形节点保留在业务历史中；展示时将连线接到最近的可见祖先。
+    if (history.nodes.values.any((message) => message.hidden)) {
+      String? visibleParent(String? id) {
+        while (id != null && history.nodes[id]!.hidden) {
+          id = history.nodes[id]!.parentId;
+        }
+        return id;
+      }
+
+      history = MessageHistory(
+        nodes: [
+          for (final message in history.nodes.values)
+            if (!message.hidden)
+              message.copyWith(parentId: visibleParent(message.parentId)),
+        ],
+        cursorNodeId: visibleParent(history.cursorNodeId),
+      );
+    }
     final children = <String?, List<String>>{};
     for (final node in history.nodes.values) {
       children.putIfAbsent(node.parentId, () => []).add(node.id);

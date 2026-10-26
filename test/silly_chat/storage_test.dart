@@ -54,7 +54,13 @@ void main() {
   ) async {
     await repository.save(entity);
     expect((await repository.get(entity.id))!.toJson(), entity.toJson());
-    expect((await repository.list()).items.single.id, entity.id);
+    expect(
+      (await repository.list()).items
+          .where((item) => item.id == entity.id)
+          .single
+          .id,
+      entity.id,
+    );
     await repository.delete(entity.id);
     expect(await repository.get(entity.id), isNull);
   }
@@ -105,9 +111,15 @@ void main() {
       // 模拟正式文件已移到备份，而临时文件尚未提交时进程退出。
       await File(p.join(directory.path, 'characters', 'one.json')).delete();
       final restarted = CharacterRepository(JsonFileStore(directory));
-      expect((await restarted.list()).items.single.name, '之前');
+      expect(
+        (await restarted.list()).items
+            .where((item) => !item.isBuiltIn)
+            .single
+            .name,
+        '之前',
+      );
       await restarted.delete('one');
-      expect((await restarted.list()).items, isEmpty);
+      expect((await restarted.list()).items, [builtInAssistant]);
     },
   );
 
@@ -127,7 +139,7 @@ void main() {
         'name': 'ID错误',
       });
       final result = await repository.list();
-      expect(result.items.single.id, 'good');
+      expect(result.items.where((item) => !item.isBuiltIn).single.id, 'good');
       expect(
         result.issues.map((issue) => issue.id),
         unorderedEquals(['broken', 'future', 'mismatch']),
@@ -168,7 +180,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .name,
         '改名',
@@ -187,7 +199,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .name,
         '改名',
@@ -201,7 +213,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser)
+            .where((c) => !c.isUser && !c.isBuiltIn)
             .single
             .name,
         '重试',
@@ -212,7 +224,7 @@ void main() {
             .read(charactersProvider)
             .requireValue
             .items
-            .where((c) => !c.isUser),
+            .where((c) => !c.isUser && !c.isBuiltIn),
         isEmpty,
       );
     },
@@ -238,7 +250,7 @@ void main() {
           .read(charactersProvider)
           .requireValue
           .items
-          .where((c) => !c.isUser),
+          .where((c) => !c.isUser && !c.isBuiltIn),
       isEmpty,
     );
   });

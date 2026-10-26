@@ -29,6 +29,7 @@ import 'package:flutter_example/silly-chat/models/lorebook.dart';
 import 'package:flutter_example/silly-chat/notifiers/character_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/lorebook_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/side_chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_connection.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_reply_state.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
@@ -263,6 +264,106 @@ void main() {
     of: find.byKey(ValueKey('active-lorebook-$id')),
     matching: find.byTooltip('停用世界书'),
   );
+
+  for (final width in [320.0, 1280.0]) {
+    testWidgets(
+      'side panel at width $width hides context, restricts actions and closes cleanly',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await launch(tester, app: true);
+        await tester.enterText(input(), '来源上下文');
+        await tester.pump();
+        await tester.tap(send());
+        await waitFor(
+          tester,
+          () =>
+              container
+                  .read(conversationsProvider)
+                  .requireValue
+                  .items
+                  .isNotEmpty &&
+              !tester.widget<ChatComposer>(find.byType(ChatComposer)).busy,
+        );
+        final source =
+            container.read(conversationsProvider).requireValue.items.single.id;
+        expect(
+          (await tester.runAsync(
+            () => repository.get(source),
+          ))!.targetCharacterId,
+          builtInAssistant.id,
+        );
+        await tester.enterText(input(), '主聊天草稿');
+        await tester.tap(find.byKey(const ValueKey('open-side-chat')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开侧边聊天（内置助手）'));
+        await waitFor(tester, () {
+          final id = container.read(sideChatsProvider)[source];
+          return id != null &&
+              container.read(chatProvider(id)).asData?.value != null;
+        });
+        final side = container.read(sideChatsProvider)[source]!;
+        final panel = find.byKey(ValueKey('side-chat-$side'));
+        expect(
+          find.descendant(of: panel, matching: find.byType(MessageBubble)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: panel, matching: find.byTooltip('聊天历史')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: panel,
+            matching: find.byKey(const ValueKey('open-side-chat')),
+          ),
+          findsNothing,
+        );
+        final sideInput = find.descendant(of: panel, matching: input());
+        await tester.enterText(sideInput, '额外问题');
+        await tester.pump();
+        await tester.tap(find.descendant(of: panel, matching: send()));
+        await waitFor(
+          tester,
+          () =>
+              !container.read(chatReplyProvider(side)).running &&
+              container
+                  .read(chatProvider(side))
+                  .requireValue!
+                  .visibleMessages
+                  .isNotEmpty,
+        );
+        expect(
+          find.descendant(
+            of: panel,
+            matching: find.byKey(const ValueKey('retry-reply')),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: panel,
+            matching: find.textContaining('<reference_context>'),
+          ),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('close-side-chat')));
+        await waitFor(
+          tester,
+          () => !container.read(sideChatsProvider).containsKey(source),
+        );
+        expect(panel, findsNothing);
+        expect(tester.widget<TextField>(input()).controller!.text, '主聊天草稿');
+        expect(
+          container.read(conversationsProvider).requireValue.items,
+          hasLength(1),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'chat avatars open the matching character editor and refresh after save',

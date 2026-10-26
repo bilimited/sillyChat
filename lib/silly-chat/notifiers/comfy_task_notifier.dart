@@ -8,6 +8,8 @@ import '../models/comfy_workflow.dart';
 import '../repositories/attachment_repository.dart';
 import 'comfy_settings_notifier.dart';
 import 'comfy_image_preparation.dart';
+import 'chat_images.dart';
+import '../models/conversation.dart';
 
 final comfyClientFactoryProvider = Provider<ComfyClient Function(String)>(
   (ref) => (url) => ComfyClient(url),
@@ -115,6 +117,7 @@ class ComfyTasksNotifier extends Notifier<Map<String, ComfyTask>> {
     void Function()? authorize,
     bool Function()? isCancelled,
   ) async {
+    final temporary = isSideChatId(conversationId);
     // 在任何上传之前检查全部绑定、参数及图片数量。
     WorkflowBinding.prepare(
       workflow,
@@ -285,7 +288,6 @@ class ComfyTasksNotifier extends Notifier<Map<String, ComfyTask>> {
       );
       check();
       phase('saving');
-      final repository = await ref.read(attachmentRepositoryProvider.future);
       final drafts = <ImageDraft>[];
       for (final file in files) {
         check();
@@ -313,7 +315,15 @@ class ComfyTasksNotifier extends Notifier<Map<String, ComfyTask>> {
       for (final draft in drafts) {
         check();
         try {
-          await repository.save(draft);
+          if (temporary) {
+            ref.read(chatImagesProvider).retainTemporary(conversationId, [
+              draft,
+            ]);
+          } else {
+            await (await ref.read(
+              attachmentRepositoryProvider.future,
+            )).save(draft);
+          }
           saved.add(draft.reference);
         } catch (_) {
           throw ComfyException(

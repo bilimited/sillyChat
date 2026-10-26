@@ -86,10 +86,9 @@ void main() {
         container.read(roleplayCharactersProvider).requireValue.items,
         isEmpty,
       );
-      expect(
-        container.read(assistantCharactersProvider).requireValue.items,
-        isEmpty,
-      );
+      expect(container.read(assistantCharactersProvider).requireValue.items, [
+        builtInAssistant,
+      ]);
       final notifier = container.read(charactersProvider.notifier);
       final other = await notifier.createRoleplay(
         '林舟',
@@ -233,7 +232,10 @@ void main() {
         container.read(charactersProvider.future),
         throwsA(isA<FileSystemException>()),
       );
-      expect((await CharacterRepository(store).list()).items, hasLength(1));
+      expect(
+        (await CharacterRepository(store).list()).items.where((c) => c.isUser),
+        hasLength(1),
+      );
       store.failSettings = false;
       await container.read(charactersProvider.notifier).reload();
       expect(

@@ -365,7 +365,7 @@ void main() {
           (await store.read(
             'conversations',
             first.id,
-            supportedVersions: {10},
+            supportedVersions: {11},
           ))!;
       expect(raw['groupId'], group.id);
       expect(raw.containsKey('memberCharacterIds'), isFalse);

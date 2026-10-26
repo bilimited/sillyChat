@@ -35,6 +35,7 @@ import 'package:flutter_example/silly-chat/notifiers/chat_connection.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_context.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_group_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_notifier.dart';
+import 'package:flutter_example/silly-chat/notifiers/side_chat_notifier.dart';
 import 'package:flutter_example/silly-chat/notifiers/chat_reply_state.dart';
 import 'package:flutter_example/silly-chat/notifiers/conversation_notifier.dart';
 import 'package:flutter_example/silly-chat/repositories/character_repository.dart';
@@ -2080,6 +2081,60 @@ void main() {
       );
       expect(replay.any((m) => m.parts.any((p) => p is ToolResultPart)), true);
       expect(backend.submissions, 1);
+    },
+  );
+
+  test(
+    'side ComfyUI results stay in memory and are discarded on close',
+    () async {
+      await container
+          .read(comfySettingsProvider.notifier)
+          .setBaseUrl('http://localhost:8188');
+      await container
+          .read(comfyWorkflowsProvider.notifier)
+          .save(testComfyWorkflow());
+      adapter = FakeAdapter(
+        (_) =>
+            adapter.requests.length == 1
+                ? toolBody([
+                  toolCall('paint', 'comfy_text_to_image', {
+                    'workflowId': 'text',
+                    'prompt': '山间小屋',
+                  }),
+                ])
+                : sseBody(
+                  sse(deepChunk(text: '已生成', finish: 'stop')) +
+                      'data: [DONE]\n\n',
+                ),
+      );
+      final side = await container.read(sideChatsProvider.notifier).open(id);
+      await container.read(chatProvider(side).notifier).sendAndReply('画一张图');
+      await until(() => !container.read(chatReplyProvider(side)).running);
+      expect(container.read(chatReplyProvider(side)).error, isNull);
+      final message =
+          container.read(chatProvider(side)).requireValue!.messages.last;
+      final round = message.parts.whereType<MessageToolRoundPart>().single;
+      final reference =
+          ComfyTools.resultReferences(
+            round.calls.single.name,
+            round.executions.single,
+          ).single;
+      expect(
+        (await container.read(chatImagesProvider).read(reference)).bytes,
+        testPng,
+      );
+      await expectLater(
+        (await container.read(
+          attachmentRepositoryProvider.future,
+        )).read(AttachmentPurpose.messages, reference),
+        throwsA(anything),
+      );
+      await container.read(sideChatsProvider.notifier).close(id);
+      await expectLater(
+        container.read(chatImagesProvider).read(reference),
+        throwsA(anything),
+      );
+      expect(await repository.get(side), isNull);
     },
   );
 }

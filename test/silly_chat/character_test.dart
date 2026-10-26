@@ -202,9 +202,8 @@ void main() {
               .read(assistantCharactersProvider)
               .requireValue
               .items
-              .single
-              .id,
-          assistant.id,
+              .map((character) => character.id),
+          [builtInAssistant.id, assistant.id],
         );
         expect(
           container
@@ -256,10 +255,9 @@ void main() {
         }
 
         await notifier.delete(assistant.id);
-        expect(
-          container.read(assistantCharactersProvider).requireValue.items,
-          isEmpty,
-        );
+        expect(container.read(assistantCharactersProvider).requireValue.items, [
+          builtInAssistant,
+        ]);
         expect(
           container
               .read(roleplayCharactersProvider)
