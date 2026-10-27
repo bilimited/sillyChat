@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 import '../models/attachment.dart';
 import 'json_file_store.dart';
 
-/// 图片文件不可变。先提交二进制文件，再以元数据作为附件提交标记。
+/// 附件文件不可变。先提交内容，再以元数据作为附件提交标记。
 /// 多文件中断可能留下孤立图片，但不会发布指向尚未写完图片的元数据。
 class AttachmentFileStore {
   AttachmentFileStore(Directory dataDirectory)
@@ -33,13 +33,13 @@ class AttachmentFileStore {
 
   Future<Attachment> _read(AttachmentPurpose purpose, String id) async {
     final json = await _metadata.read(purpose.name, id);
-    if (json == null) throw const FormatException('图片附件不存在');
+    if (json == null) throw const FormatException('附件不存在');
     final attachment = Attachment.fromJson(json);
     if (attachment.id != id || attachment.purpose != purpose) {
-      throw const FormatException('图片附件 ID 或分类不匹配');
+      throw const FormatException('附件 ID 或分类不匹配');
     }
     if (await _file(attachment).length() != attachment.byteLength) {
-      throw const FormatException('图片附件不完整');
+      throw const FormatException('附件不完整');
     }
     return attachment;
   }
@@ -58,7 +58,7 @@ class AttachmentFileStore {
     );
   });
 
-  Future<void> save(ImageDraft draft) =>
+  Future<void> save(AttachmentDraft draft) =>
       _serial(draft.attachment.purpose, draft.attachment.id, () async {
         final attachment = draft.attachment;
         final existing = await _metadata.read(

@@ -323,7 +323,23 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
         );
       });
 
-  /// 显式关闭才取消任务；切换主聊天只移除页面订阅。
+  /// 隐形参考历史不算已开始聊天；第一条可见消息发送后固定助手身份。
+  Future<void> selectSideChatAssistant(String assistantId) => _serial(() async {
+    if (!_temporary) throw StateError('不是侧边聊天');
+    final current = await _current();
+    if (current is! DirectConversation || current.visibleMessages.isNotEmpty) {
+      throw StateError('发送消息后不能切换助手');
+    }
+    final assistant = await (await ref.read(
+      characterRepositoryProvider.future,
+    )).get(assistantId);
+    if (assistant is! AssistantCharacter) throw StateError('请选择助手');
+    await _publish(
+      current.copyWith(characterId: assistant.id, updatedAt: DateTime.now()),
+    );
+  });
+
+  /// 显式销毁才取消任务；收起侧栏和切换主聊天都保留临时会话。
   Future<void> closeSideChat() async {
     if (!_temporary) throw StateError('不是侧边聊天');
     _closing = true;

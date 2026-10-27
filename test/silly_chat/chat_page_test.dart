@@ -267,13 +267,44 @@ void main() {
 
   for (final width in [320.0, 1280.0]) {
     testWidgets(
-      'side panel at width $width hides context, restricts actions and closes cleanly',
+      'side drawer at width $width creates on demand, switches assistants and preserves hidden tabs',
       (tester) async {
         tester.view.physicalSize = Size(width, 900);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         await launch(tester, app: true);
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsOneWidget);
+        expect(container.read(sideChatsProvider), isEmpty);
+        expect(
+          container.read(conversationsProvider).requireValue.items,
+          isEmpty,
+        );
+        expect(find.byKey(const ValueKey('create-side-chat')), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+        await tester.pumpAndSettle();
+        // 空白主聊天也能按需创建来源与临时会话，创建前不写入任何会话。
+        await tester.tap(find.byKey(const ValueKey('create-side-chat')));
+        await waitFor(tester, () {
+          final side = container.read(sideChatsProvider).values.firstOrNull;
+          return side != null &&
+              container.read(chatProvider(side)).asData?.value != null;
+        });
+        final emptySource = container.read(sideChatsProvider).keys.single;
+        expect(
+          (await tester.runAsync(() => repository.get(emptySource)))!.messages,
+          isEmpty,
+        );
+        await tester.tap(find.byKey(const ValueKey('destroy-side-chat')));
+        await waitFor(tester, () => container.read(sideChatsProvider).isEmpty);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
         await tester.enterText(input(), '来源上下文');
         await tester.pump();
         await tester.tap(send());
@@ -296,9 +327,10 @@ void main() {
           builtInAssistant.id,
         );
         await tester.enterText(input(), '主聊天草稿');
-        await tester.tap(find.byKey(const ValueKey('open-side-chat')));
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('打开侧边聊天（内置助手）'));
+        expect(container.read(sideChatsProvider), isEmpty);
+        await tester.tap(find.byKey(const ValueKey('create-side-chat')));
         await waitFor(tester, () {
           final id = container.read(sideChatsProvider)[source];
           return id != null &&
@@ -307,9 +339,38 @@ void main() {
         final side = container.read(sideChatsProvider)[source]!;
         final panel = find.byKey(ValueKey('side-chat-$side'));
         expect(
+          container.read(chatProvider(side)).requireValue!.targetCharacterId,
+          builtInAssistant.id,
+        );
+        expect(
           find.descendant(of: panel, matching: find.byType(MessageBubble)),
           findsNothing,
         );
+        expect(
+          find.descendant(of: panel, matching: find.byType(AppBar)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: panel, matching: find.byTooltip('聊天信息')),
+          findsNothing,
+        );
+        expect(find.text('侧边栏'), findsNothing);
+        final closeTab = find.byKey(const ValueKey('destroy-side-chat'));
+        expect(
+          find.ancestor(of: closeTab, matching: find.byType(Tab)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: closeTab,
+            matching: find.byIcon(Icons.close_rounded),
+          ),
+          findsOneWidget,
+        );
+        final chooseAssistant = find.byKey(
+          const ValueKey('select-side-assistant'),
+        );
+        expect(tester.getCenter(chooseAssistant).dy, greaterThan(200));
         expect(
           find.descendant(of: panel, matching: find.byTooltip('聊天历史')),
           findsNothing,
@@ -317,12 +378,68 @@ void main() {
         expect(
           find.descendant(
             of: panel,
-            matching: find.byKey(const ValueKey('open-side-chat')),
+            matching: find.byKey(const ValueKey('open-side-panel')),
           ),
           findsNothing,
         );
+        await tester.tap(find.byKey(const ValueKey('select-side-assistant')));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(SimpleDialogOption, '月白'), findsNothing);
+        await tester.tap(find.widgetWithText(SimpleDialogOption, '写作助手'));
+        await waitFor(
+          tester,
+          () =>
+              container
+                  .read(chatProvider(side))
+                  .requireValue!
+                  .targetCharacterId ==
+              'assistant',
+        );
         final sideInput = find.descendant(of: panel, matching: input());
         await tester.enterText(sideInput, '额外问题');
+        // 页签切换和收起侧栏都保留临时聊天与未发送草稿。
+        await tester.tap(find.text('添加项目'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('create-side-chat')), findsOneWidget);
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.byKey(const ValueKey('create-side-chat')),
+              )
+              .onPressed,
+          isNull,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('侧边聊天'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(sideInput).controller!.text, '额外问题');
+        if (width < 900) {
+          await tester.drag(panel, const Offset(260, 0));
+          await tester.pumpAndSettle();
+          expect(panel, findsNothing);
+          expect(container.read(sideChatsProvider)[source], side);
+          await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+          await tester.pumpAndSettle();
+          expect(tester.widget<TextField>(sideInput).controller!.text, '额外问题');
+        }
+        await tester.tap(find.byKey(const ValueKey('close-side-panel')));
+        await tester.pumpAndSettle();
+        expect(container.read(sideChatsProvider)[source], side);
+        expect(tester.widget<TextField>(input()).controller!.text, '主聊天草稿');
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(sideInput).controller!.text, '额外问题');
+        await tester.tap(sideInput);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+        expect(container.read(sideChatsProvider)[source], side);
+        await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+        await tester.pumpAndSettle();
         await tester.pump();
         await tester.tap(find.descendant(of: panel, matching: send()));
         await waitFor(
@@ -334,6 +451,10 @@ void main() {
                   .requireValue!
                   .visibleMessages
                   .isNotEmpty,
+        );
+        expect(
+          find.byKey(const ValueKey('select-side-assistant')),
+          findsNothing,
         );
         expect(
           find.descendant(
@@ -349,12 +470,15 @@ void main() {
           ),
           findsNothing,
         );
-        await tester.tap(find.byKey(const ValueKey('close-side-chat')));
+        await tester.tap(find.byKey(const ValueKey('destroy-side-chat')));
         await waitFor(
           tester,
           () => !container.read(sideChatsProvider).containsKey(source),
         );
         expect(panel, findsNothing);
+        expect(find.byKey(const ValueKey('create-side-chat')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('close-side-panel')));
+        await tester.pumpAndSettle();
         expect(tester.widget<TextField>(input()).controller!.text, '主聊天草稿');
         expect(
           container.read(conversationsProvider).requireValue.items,
@@ -364,6 +488,51 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'creating a side chat while sending in the main chat shares the pending source',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await launch(tester, app: true);
+      repository.saving = Completer<void>();
+      final release = repository.release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      await tester.tap(find.byKey(const ValueKey('open-side-panel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-side-chat')));
+      await waitFor(
+        tester,
+        () => repository.saving!.isCompleted,
+        settle: false,
+      );
+      await tester.enterText(input(), '并行发送');
+      await tester.pump();
+      await tester.tap(send());
+      await tester.pump();
+      release.complete();
+      await waitFor(tester, () {
+        final catalog = container.read(conversationsProvider).requireValue;
+        return catalog.items.singleOrNull?.firstUserMessage == '并行发送' &&
+            container.read(sideChatsProvider).isNotEmpty &&
+            !tester.widget<ChatComposer>(find.byType(ChatComposer).first).busy;
+      });
+      final source =
+          container.read(conversationsProvider).requireValue.items.single.id;
+      expect(container.read(sideChatsProvider).keys.single, source);
+      expect(
+        (await tester.runAsync(
+          () => repository.get(source),
+        ))!.visibleMessages.single.content,
+        '并行发送',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'chat avatars open the matching character editor and refresh after save',

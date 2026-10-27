@@ -46,6 +46,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'api/api_test_support.dart';
 
+final referenceRules =
+    (Preset.builtIn(PresetKind.assistant).entries.first as TextPromptEntry)
+        .content;
+
 class _Repository extends ConversationRepository {
   _Repository(super.store, {required super.cacheStore});
   bool failSave = false;
@@ -755,7 +759,7 @@ void main() {
         ((adapter.requests.single.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['新世界设定', '角色提示词', '用户名称：我\n用户简介：', '问题'],
+        [referenceRules, '新世界设定', '角色提示词', '用户名称：我\n用户简介：', '问题'],
       );
       await books.delete(book.id);
       await expectLater(chat.activateLorebook(book.id), throwsFormatException);
@@ -870,6 +874,7 @@ void main() {
       expect(container.read(chatReplyProvider(id)).error, isNull);
       final request = adapter.requests.single.data as Map;
       expect((request['messages'] as List).map((m) => m['content']), [
+        referenceRules,
         '共享 {{char}}',
         '角色提示词',
         '角色世界',
@@ -888,7 +893,15 @@ void main() {
         ((adapter.requests.last.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['共享 {{char}}', '角色提示词', '角色世界', '用户名称：我\n用户简介：', '问题', '更新世界'],
+        [
+          referenceRules,
+          '共享 {{char}}',
+          '角色提示词',
+          '角色世界',
+          '用户名称：我\n用户简介：',
+          '问题',
+          '更新世界',
+        ],
       );
     },
   );
@@ -1171,6 +1184,7 @@ void main() {
       expect(container.read(chatReplyProvider(id)).error, isNull);
       final request = adapter.requests.single.data as Map;
       expect((request['messages'] as List).map((m) => m['content']), [
+        referenceRules,
         '角色提示词',
         '用户名称：我\n用户简介：',
         '选中问题',
@@ -1178,6 +1192,7 @@ void main() {
         '新问题',
       ]);
       expect((request['messages'] as List).map((m) => m['role']), [
+        'system',
         'system',
         'system',
         'user',
@@ -1232,7 +1247,7 @@ void main() {
         ((adapter.requests.single.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['角色提示词', '用户名称：我\n用户简介：', '第一个问题'],
+        [referenceRules, '角色提示词', '用户名称：我\n用户简介：', '第一个问题'],
       );
     },
   );
@@ -1265,7 +1280,7 @@ void main() {
         ((adapter.requests.last.data as Map)['messages'] as List).map(
           (m) => m['content'],
         ),
-        ['角色提示词', '用户名称：我\n用户简介：', '修改后问题'],
+        [referenceRules, '角色提示词', '用户名称：我\n用户简介：', '修改后问题'],
       );
       expect(
         container.read(chatProvider(id)).requireValue!.toJson(),
@@ -1430,7 +1445,7 @@ void main() {
           conversation: saved,
           characters: {character.id: character},
         ).map((m) => m.text),
-        ['角色提示词', '用户名称：我\n用户简介：', '问题'],
+        [referenceRules, '角色提示词', '用户名称：我\n用户简介：', '问题'],
       );
       final partialId = saved.messages.last.id;
       adapter = FakeAdapter(

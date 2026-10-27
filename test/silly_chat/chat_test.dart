@@ -324,8 +324,10 @@ void main() {
         conversation: direct,
         characters: _characters,
       );
-      expect(context[2].role, api.ChatRole.assistant);
-      expect(context[2].text, '选中回答');
+      final reply = context.singleWhere(
+        (m) => m.role == api.ChatRole.assistant,
+      );
+      expect(reply.text, '选中回答');
       expect(context.last.text, '用户问题');
     },
   );

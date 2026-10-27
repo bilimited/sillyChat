@@ -122,6 +122,7 @@ final class DirectConversation extends Conversation {
   @override
   DirectConversation copyWith({
     String? name,
+    String? characterId,
     DateTime? updatedAt,
     MessageHistory? history,
     Iterable<String>? lorebookIds,
@@ -132,7 +133,7 @@ final class DirectConversation extends Conversation {
     updatedAt: updatedAt ?? this.updatedAt,
     history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
-    characterId: characterId,
+    characterId: characterId ?? this.characterId,
   );
 
   @override

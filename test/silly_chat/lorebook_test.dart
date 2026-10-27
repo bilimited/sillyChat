@@ -27,6 +27,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final time = DateTime.utc(2026, 10, 22);
+final referenceRules =
+    (Preset.builtIn(PresetKind.assistant).entries.first as TextPromptEntry)
+        .content;
 LorebookEntry entry(
   String id, {
   LorebookPosition? position,
@@ -243,6 +246,7 @@ void main() {
         ]),
       );
       expect(result.messages.map((m) => m.text), [
+        referenceRules,
         '{{char}}',
         '角色',
         'after',
@@ -255,8 +259,9 @@ void main() {
         'C',
         'tail',
       ]);
-      expect(result.messages.first.role, api.ChatRole.user);
-      expect(result.messages[8].role, api.ChatRole.assistant);
+      expect(result.messages.first.role, api.ChatRole.system);
+      expect(result.messages[1].role, api.ChatRole.user);
+      expect(result.messages[9].role, api.ChatRole.assistant);
       expect(result.diagnostics, isEmpty);
       expect(chat.messages.map((m) => m.content), ['A', 'partial', 'B', 'C']);
       final empty = await buildLorebookChatContext(
@@ -279,7 +284,12 @@ void main() {
           ),
         ]),
       );
-      expect(empty.messages.map((m) => m.text), ['用户名称：我\n用户简介：', '0', '5']);
+      expect(empty.messages.map((m) => m.text), [
+        referenceRules,
+        '用户名称：我\n用户简介：',
+        '0',
+        '5',
+      ]);
     },
   );
 
@@ -328,6 +338,7 @@ void main() {
       characters.clear();
       release.complete();
       expect((await resultFuture).messages.map((m) => m.text), [
+        referenceRules,
         '原设定',
         '用户名称：我\n用户简介：',
         'A',
@@ -399,7 +410,10 @@ void main() {
       lorebooks: collection,
       globalLorebookIds: ids,
     );
-    expect((await build([])).messages.map((m) => m.text), ['用户名称：我\n用户简介：']);
+    expect((await build([])).messages.map((m) => m.text), [
+      referenceRules,
+      '用户名称：我\n用户简介：',
+    ]);
     await expectLater(
       build(['bad']),
       throwsA(

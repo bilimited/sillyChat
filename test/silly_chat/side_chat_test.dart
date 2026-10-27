@@ -247,6 +247,57 @@ void main() {
   );
 
   test(
+    'side assistant can change before the first visible message without changing reference history',
+    () async {
+      final source = await sourceChat();
+      final assistant = AssistantCharacter(
+        id: 'writer',
+        name: '写作助手',
+        prompt: '分析故事结构',
+      );
+      await container.read(charactersProvider.notifier).save(assistant);
+      final side = await container
+          .read(sideChatsProvider.notifier)
+          .open(source);
+      final chat = container.read(chatProvider(side).notifier);
+      final reference =
+          (await container.read(chatProvider(side).future))!.history;
+      await expectLater(
+        chat.selectSideChatAssistant(sourceCharacter.id),
+        throwsStateError,
+      );
+      await expectLater(
+        chat.selectSideChatAssistant('missing'),
+        throwsStateError,
+      );
+      await chat.selectSideChatAssistant(assistant.id);
+      var current = (await container.read(chatProvider(side).future))!;
+      expect(current.targetCharacterId, assistant.id);
+      expect(current.history, same(reference));
+      await chat.selectSideChatAssistant(builtInAssistant.id);
+      await chat.selectSideChatAssistant(assistant.id);
+      await chat.sendAndReply('解释一下路线');
+      await until(() => !container.read(chatReplyProvider(side)).running);
+      final messages =
+          (adapter.requests.single.data as Map)['messages'] as List;
+      expect(
+        messages.map((m) => m['content']).join(),
+        contains(assistant.prompt),
+      );
+      current = (await container.read(chatProvider(side).future))!;
+      expect(current.visibleMessages.last.sender.toJson(), {
+        'type': 'character',
+        'characterId': assistant.id,
+      });
+      await expectLater(
+        chat.selectSideChatAssistant(builtInAssistant.id),
+        throwsStateError,
+      );
+      expect(await repository.get(side), isNull);
+    },
+  );
+
+  test(
     'closing a parallel side reply cancels it without stopping the main reply',
     () async {
       final source = await sourceChat(roleplay: false);

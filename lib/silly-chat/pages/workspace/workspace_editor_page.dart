@@ -4,16 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:markdown/markdown.dart' as md;
 
+import '../../models/file_reference.dart';
 import '../../models/workspace_file.dart';
 import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
+import '../../widgets/file_reference/file_reference_view.dart';
+import '../../widgets/file_reference/html_file_view.dart';
+import '../../widgets/file_reference/open_file_reference.dart';
 import '../../widgets/workspace_image.dart';
 
 class WorkspaceEditorPage extends ConsumerStatefulWidget {
-  const WorkspaceEditorPage({super.key, required this.path});
+  const WorkspaceEditorPage({
+    super.key,
+    required this.path,
+    this.initialPreview = false,
+  });
   final String path;
+  final bool initialPreview;
 
   @override
   ConsumerState<WorkspaceEditorPage> createState() =>
@@ -35,10 +45,12 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
   bool get _image => isWorkspaceImagePath(widget.path);
   bool get _markdown =>
       RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(widget.path);
+  bool get _html => ReferenceFile.isHtml(widget.path);
 
   @override
   void initState() {
     super.initState();
+    _preview = widget.initialPreview && (_markdown || _html);
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_changed);
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _checkChanges());
@@ -227,9 +239,14 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
           appBar: AppBar(
             title: Text('${widget.path.split('/').last}${_dirty ? ' *' : ''}'),
             actions: [
-              if (_markdown)
+              if (_markdown || _html)
                 IconButton(
-                  tooltip: _preview ? '编辑' : '预览 Markdown',
+                  tooltip:
+                      _preview
+                          ? '编辑'
+                          : _html
+                          ? '预览 HTML'
+                          : '预览 Markdown',
                   onPressed:
                       _document == null
                           ? null
@@ -308,6 +325,11 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
                               ),
                             ),
                           )
+                          : _preview && _html
+                          ? HtmlFileView(
+                            html: _controller.text,
+                            workspacePath: widget.path,
+                          )
                           : Align(
                             alignment: Alignment.topCenter,
                             child: ConstrainedBox(
@@ -318,11 +340,26 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
                                         data: _controller.text,
                                         selectable: true,
                                         padding: const EdgeInsets.all(20),
-                                        // 作品中的图片地址只展示，不自动读取本机路径或访问远程地址。
-                                        imageBuilder:
-                                            (uri, title, alt) => Text(
-                                              '[图片：${alt ?? uri.toString()}]',
-                                            ),
+                                        extensionSet:
+                                            md.ExtensionSet.gitHubFlavored,
+                                        inlineSyntaxes: [FileReferenceSyntax()],
+                                        builders: {
+                                          'file-preview': FilePreviewBuilder(),
+                                        },
+                                        imageBuilder: buildMarkdownFileImage,
+                                        onTapLink: (_, href, _) {
+                                          if (href == null) return;
+                                          final target = FileReference.tryParse(
+                                            href,
+                                            uriEncoded: true,
+                                          );
+                                          if (target != null) {
+                                            openFileReference(
+                                              context,
+                                              target.value,
+                                            );
+                                          }
+                                        },
                                       )
                                       : TextField(
                                         key: const ValueKey(

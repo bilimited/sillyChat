@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/attachment.dart';
+import '../models/file_reference.dart';
 import '../models/data_transfer.dart';
 import '../models/preset.dart';
 import '../models/workspace_path.dart';
@@ -305,6 +306,18 @@ class DataTransferRepository {
         }
       }
       if (value is! Map) return;
+      if (value['type'] == 'text' && value['text'] is String) {
+        for (final target in markdownFileReferences(value['text'] as String)) {
+          final path = target.workspacePath;
+          if (path == null) {
+            await reference('attachments/messages', target.value, source);
+          } else if (!await File(
+            p.join(stage.path, 'workspace', path),
+          ).exists()) {
+            warnings.add('$source → 缺少工作空间文件 $path');
+          }
+        }
+      }
       for (final entry in value.entries) {
         final collection = switch (entry.key) {
           'characterId' ||

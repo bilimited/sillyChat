@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/workspace_file.dart';
+import '../../models/file_reference.dart';
 import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
 import '../../widgets/workspace_image.dart';
-import 'workspace_editor_page.dart';
+import '../../widgets/file_reference/open_file_reference.dart';
 
 class WorkspacePage extends ConsumerStatefulWidget {
   const WorkspacePage({
@@ -261,9 +262,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   }
 
   void _open(String path) {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => WorkspaceEditorPage(path: path)));
+    openFileReference(context, FileReference.workspace(path));
   }
 
   Future<void> _create(bool directory) async {

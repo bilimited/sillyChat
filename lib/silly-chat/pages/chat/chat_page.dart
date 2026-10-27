@@ -49,8 +49,7 @@ class ChatPage extends ConsumerStatefulWidget {
     this.onOpenNavigation,
     this.onChooseCharacter,
     this.onConversationCreated,
-    this.onOpenSideChat,
-    this.onCloseSideChat,
+    this.onOpenSidePanel,
     this.localSender = const UserSender(),
     this.messageBodyStyle,
     this.showMessageAvatars = true,
@@ -63,9 +62,9 @@ class ChatPage extends ConsumerStatefulWidget {
   final VoidCallback? onOpenNavigation;
   final VoidCallback? onChooseCharacter;
   final ValueChanged<String>? onConversationCreated;
-  final Future<void> Function(String sourceId, String? assistantId)?
-  onOpenSideChat;
-  final VoidCallback? onCloseSideChat;
+
+  /// 打开侧栏时只提供来源会话的创建回调，由侧栏在用户创建项目时调用。
+  final ValueChanged<Future<String> Function()>? onOpenSidePanel;
 
   /// 当前展示视角；不改变消息身份或发送/生成业务规则。
   final MessageSender localSender;
@@ -82,13 +81,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   late String? _conversationId = widget.conversationId;
+  Future<String>? _creatingConversation;
   String? _selectedMessageId;
   String? _sendError;
   final _images = <ImageDraft>[];
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
-  bool _openingSideChat = false;
   bool get _sideChat =>
       _conversationId != null &&
       ref.read(sideChatsProvider).containsValue(_conversationId);
@@ -112,8 +111,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     Character? character,
     ChatGroup? group, {
     Iterable<String> lorebookIds = const [],
+  }) {
+    if (_conversationId case final id?) return Future.value(id);
+    return _creatingConversation ??= _createConversation(
+      container,
+      character,
+      group,
+      lorebookIds: lorebookIds,
+    ).whenComplete(() {
+      _creatingConversation = null;
+    });
+  }
+
+  Future<String> _createConversation(
+    ProviderContainer container,
+    Character? character,
+    ChatGroup? group, {
+    Iterable<String> lorebookIds = const [],
   }) async {
-    if (_conversationId case final id?) return id;
     final conversations = container.read(conversationsProvider.notifier);
     final conversation =
         group != null
@@ -134,22 +149,50 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return conversation.id;
   }
 
-  Future<void> _openSideChat(
-    Character? character,
-    ChatGroup? group,
-    String? assistantId,
-  ) async {
-    if (_openingSideChat) return;
+  void _openSidePanel(Character? character, ChatGroup? group) {
     final container = ProviderScope.containerOf(context, listen: false);
-    setState(() => _openingSideChat = true);
+    widget.onOpenSidePanel?.call(
+      () => _ensureConversation(container, character, group),
+    );
+  }
+
+  Future<void> _selectSideAssistant(String assistantId) async {
+    final id = _conversationId;
+    if (id == null || _changingMessage) return;
+    setState(() => _changingMessage = true);
     try {
-      final id = await _ensureConversation(container, character, group);
-      await widget.onOpenSideChat?.call(id, assistantId);
+      await ref
+          .read(chatProvider(id).notifier)
+          .selectSideChatAssistant(assistantId);
     } catch (error) {
-      _notice('无法打开侧边聊天：$error');
+      _notice('无法切换助手：$error');
     } finally {
-      if (mounted) setState(() => _openingSideChat = false);
+      if (mounted) setState(() => _changingMessage = false);
     }
+  }
+
+  Future<void> _chooseSideAssistant(List<AssistantCharacter> assistants) async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder:
+          (context) => SimpleDialog(
+            title: const Text('选择助手'),
+            children: [
+              for (final assistant in assistants)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, assistant.id),
+                  child: Row(
+                    children: [
+                      CharacterAvatar(character: assistant, radius: 18),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(assistant.name)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+    );
+    if (selected != null && mounted) await _selectSideAssistant(selected);
   }
 
   @override
@@ -658,7 +701,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     ),
   );
 
-  Widget _empty(Character? character, {bool missing = false}) => Center(
+  Widget _empty(
+    Character? character, {
+    bool missing = false,
+    bool busy = false,
+    List<AssistantCharacter> assistants = const [],
+  }) => Center(
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -686,11 +734,19 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 : character == null
                 ? '选择角色或助手，开始聊天。'
                 : _sideChat
-                ? '已继承来源聊天的上下文，关闭此窗口后内容自动销毁。'
+                ? '已继承来源聊天的上下文，首次发送前可以切换助手。内容仅保留在内存中。'
                 : '发送消息后将自动回复，聊天记录保存在本机。',
             textAlign: TextAlign.center,
           ),
-          if (widget.onChooseCharacter != null) ...[
+          if (_sideChat) ...[
+            const SizedBox(height: 24),
+            OutlinedButton.icon(
+              key: const ValueKey('select-side-assistant'),
+              onPressed: busy ? null : () => _chooseSideAssistant(assistants),
+              icon: const Icon(Icons.swap_horiz_rounded),
+              label: const Text('切换助手'),
+            ),
+          ] else if (widget.onChooseCharacter != null) ...[
             const SizedBox(height: 24),
             OutlinedButton.icon(
               onPressed: widget.onChooseCharacter,
@@ -888,7 +944,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         onRetry: () => ref.invalidate(charactersProvider),
       );
     } else if (conversation == null || conversation.visibleMessages.isEmpty) {
-      body = isGroup ? _emptyGroup(group) : _empty(character, missing: missing);
+      body =
+          isGroup
+              ? _emptyGroup(group)
+              : _empty(
+                character,
+                missing: missing,
+                busy: busy,
+                assistants:
+                    byId.values.whereType<AssistantCharacter>().toList(),
+              );
     } else {
       final messages = conversation.visibleMessages;
       final lastUserIndex = messages.lastIndexWhere(
@@ -963,90 +1028,73 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(
-        leading:
-            widget.onOpenNavigation == null
-                ? null
-                : IconButton(
-                  tooltip: '打开导航菜单',
-                  onPressed: widget.onOpenNavigation,
-                  icon: const Icon(Icons.menu_rounded),
-                ),
-        title: Row(
-          children: [
-            if (isGroup) ...[
-              const Icon(Icons.groups_outlined),
-              const SizedBox(width: 12),
-            ] else if (character != null) ...[
-              Tooltip(
-                message: '编辑${character.name}',
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap:
-                      character.isBuiltIn
-                          ? null
-                          : () => _editCharacter(character),
-                  child: CharacterAvatar(character: character, radius: 18),
-                ),
-              ),
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              child: Text(
-                sideChat
-                    ? '侧边聊天 · ${character?.name ?? '助手'}'
-                    : isGroup
-                    ? group?.name ?? conversation?.name ?? '群聊'
-                    : character?.name ?? conversation?.name ?? '新聊天',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (!sideChat)
-            IconButton(
-              tooltip: '聊天历史',
-              onPressed: conversation == null || busy ? null : _openHistory,
-              icon: const Icon(Icons.history_rounded),
-            ),
-          IconButton(
-            tooltip: '聊天信息',
-            onPressed: () => _openChatInfo(conversation, character),
-            icon: const Icon(Icons.info_outline_rounded),
-          ),
-          if (!sideChat && widget.onOpenSideChat != null)
-            PopupMenuButton<String>(
-              key: const ValueKey('open-side-chat'),
-              tooltip: '打开侧边聊天',
-              enabled: !_openingSideChat && ready,
-              icon: const Icon(Icons.view_sidebar_outlined),
-              onSelected:
-                  (assistantId) => _openSideChat(character, group, assistantId),
-              itemBuilder:
-                  (_) => [
-                    for (final assistant
-                        in byId.values.whereType<AssistantCharacter>())
-                      PopupMenuItem(
-                        value: assistant.id,
-                        child: Text(
-                          assistant.isBuiltIn
-                              ? '打开侧边聊天（内置助手）'
-                              : '使用 ${assistant.name}',
+      appBar:
+          sideChat
+              ? null
+              : AppBar(
+                leading:
+                    widget.onOpenNavigation == null
+                        ? null
+                        : IconButton(
+                          tooltip: '打开导航菜单',
+                          onPressed: widget.onOpenNavigation,
+                          icon: const Icon(Icons.menu_rounded),
+                        ),
+                title: Row(
+                  children: [
+                    if (isGroup) ...[
+                      const Icon(Icons.groups_outlined),
+                      const SizedBox(width: 12),
+                    ] else if (character != null) ...[
+                      Tooltip(
+                        message: '编辑${character.name}',
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap:
+                              character.isBuiltIn
+                                  ? null
+                                  : () => _editCharacter(character),
+                          child: CharacterAvatar(
+                            character: character,
+                            radius: 18,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Text(
+                        isGroup
+                            ? group?.name ?? conversation?.name ?? '群聊'
+                            : character?.name ?? conversation?.name ?? '新聊天',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ],
-            ),
-          if (widget.onCloseSideChat != null)
-            IconButton(
-              key: const ValueKey('close-side-chat'),
-              tooltip: '关闭并销毁侧边聊天',
-              onPressed: widget.onCloseSideChat,
-              icon: const Icon(Icons.close_rounded),
-            ),
-        ],
-      ),
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: '聊天历史',
+                    onPressed:
+                        conversation == null || busy ? null : _openHistory,
+                    icon: const Icon(Icons.history_rounded),
+                  ),
+                  IconButton(
+                    tooltip: '聊天信息',
+                    onPressed: () => _openChatInfo(conversation, character),
+                    icon: const Icon(Icons.info_outline_rounded),
+                  ),
+                  if (widget.onOpenSidePanel != null)
+                    IconButton(
+                      key: const ValueKey('open-side-panel'),
+                      tooltip: '打开侧边栏',
+                      icon: const Icon(Icons.view_sidebar_outlined),
+                      onPressed:
+                          ready ? () => _openSidePanel(character, group) : null,
+                    ),
+                ],
+              ),
       body: SafeArea(
         top: false,
         child: Column(

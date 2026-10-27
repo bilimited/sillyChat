@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import '../models/file_reference.dart';
 import 'app_theme.dart';
+import 'file_reference/file_reference_view.dart';
+import 'file_reference/open_file_reference.dart';
 
 /// 普通消息与后续特殊消息共用的正文，不读取消息状态或旧版控制器。
 class MessageMarkdown extends StatelessWidget {
@@ -39,8 +42,17 @@ class MessageMarkdown extends StatelessWidget {
           data: content,
           softLineBreak: true,
           extensionSet: md.ExtensionSet.gitHubFlavored,
+          inlineSyntaxes: [FileReferenceSyntax()],
+          builders: {'file-preview': FilePreviewBuilder()},
+          imageBuilder: buildMarkdownFileImage,
           onTapLink: (_, href, _) {
-            if (href != null) onTapLink?.call(href);
+            if (href == null) return;
+            final target = FileReference.tryParse(href, uriEncoded: true);
+            if (target != null) {
+              openFileReference(context, target.value);
+            } else {
+              onTapLink?.call(href);
+            }
           },
           styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
             p: text,

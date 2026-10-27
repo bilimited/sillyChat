@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../notifiers/side_chat_notifier.dart';
 import '../../widgets/character_avatar.dart';
+import '../../widgets/chat_side_drawer.dart';
+import '../../widgets/side_drawer_layout.dart';
 import '../character/user_character_list_page.dart';
 import '../../widgets/app_sidebar.dart';
 import '../../widgets/conversation_history.dart';
@@ -28,6 +30,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   String? _groupId;
   String? _conversationId;
   int _window = 0;
+  bool _sidePanelOpen = false;
+  bool _sideChatBusy = false;
+  Future<String> Function()? _ensureSideSource;
 
   void _select({String? characterId, String? conversationId, String? groupId}) {
     _scaffoldKey.currentState?.closeDrawer();
@@ -35,6 +40,8 @@ class _HomePageState extends ConsumerState<HomePage> {
       _characterId = characterId;
       _groupId = groupId;
       _conversationId = conversationId;
+      _sidePanelOpen = false;
+      _ensureSideSource = null;
       _window++;
     });
   }
@@ -73,20 +80,48 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
-  Future<void> _openSideChat(String sourceId, String? assistantId) async {
-    await ref
-        .read(sideChatsProvider.notifier)
-        .open(sourceId, assistantId: assistantId);
+  void _openSidePanel(Future<String> Function() ensureSource) {
+    setState(() {
+      _ensureSideSource = ensureSource;
+      _sidePanelOpen = true;
+    });
   }
 
-  Future<void> _closeSideChat(String sourceId) async {
+  void _hideSidePanel() {
+    setState(() => _sidePanelOpen = false);
+  }
+
+  Future<void> _createSideChat() async {
+    final ensureSource = _ensureSideSource;
+    if (ensureSource == null || _sideChatBusy) return;
+    final sessions = ref.read(sideChatsProvider.notifier);
+    setState(() => _sideChatBusy = true);
+    try {
+      final sourceId = await ensureSource();
+      await sessions.open(sourceId);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('创建侧边聊天失败：$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _sideChatBusy = false);
+    }
+  }
+
+  Future<void> _destroySideChat(String sourceId) async {
+    if (_sideChatBusy) return;
+    setState(() => _sideChatBusy = true);
     try {
       await ref.read(sideChatsProvider.notifier).close(sourceId);
     } catch (error) {
       if (mounted)
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('关闭侧边聊天失败：$error')));
+        ).showSnackBar(SnackBar(content: Text('销毁侧边聊天失败：$error')));
+    } finally {
+      if (mounted) setState(() => _sideChatBusy = false);
     }
   }
 
@@ -101,22 +136,15 @@ class _HomePageState extends ConsumerState<HomePage> {
       onOpenNavigation: () => _scaffoldKey.currentState?.openDrawer(),
       onChooseCharacter: _openCharacters,
       onConversationCreated: (id) => setState(() => _conversationId = id),
-      onOpenSideChat: _openSideChat,
+      onOpenSidePanel: _openSidePanel,
     );
     final sourceId = _conversationId;
     final sideChat =
         sideId == null || sourceId == null
             ? null
-            : PopScope(
-              canPop: false,
-              onPopInvokedWithResult: (didPop, _) {
-                if (!didPop) _closeSideChat(sourceId);
-              },
-              child: ChatPage(
-                key: ValueKey('side-chat-$sideId'),
-                conversationId: sideId,
-                onCloseSideChat: () => _closeSideChat(sourceId),
-              ),
+            : ChatPage(
+              key: ValueKey('side-chat-$sideId'),
+              conversationId: sideId,
             );
     return Scaffold(
       key: _scaffoldKey,
@@ -164,24 +192,20 @@ class _HomePageState extends ConsumerState<HomePage> {
           onNewGroupChat: (id) => _select(groupId: id),
         ),
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 900;
-          return Row(
-            children: [
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [mainChat, if (!wide && sideChat != null) sideChat],
-                ),
-              ),
-              if (wide && sideChat != null) ...[
-                const VerticalDivider(width: 1),
-                SizedBox(width: 420, child: sideChat),
-              ],
-            ],
-          );
-        },
+      body: SideDrawerLayout(
+        open: _sidePanelOpen,
+        onClose: _hideSidePanel,
+        body: mainChat,
+        drawer: ChatSideDrawer(
+          onClose: _hideSidePanel,
+          onCreateChat: _ensureSideSource == null ? null : _createSideChat,
+          onDestroyChat: () {
+            if (sourceId != null) _destroySideChat(sourceId);
+          },
+          sideChatId: sideId,
+          sideChat: sideChat,
+          busy: _sideChatBusy,
+        ),
       ),
     );
   }

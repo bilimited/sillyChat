@@ -183,9 +183,9 @@ class Preset extends NamedEntity {
     return Preset(
       id: json['id'] as String,
       name: json['name'] as String,
-      entries: builtIn(
-        PresetKind.assistant,
-      ).entries.where((e) => e.id != 'user_character'),
+      entries: builtIn(PresetKind.assistant).entries.where(
+        (e) => e.id != 'user_character' && e.id != 'file_references',
+      ),
     );
   }
 
@@ -193,6 +193,17 @@ class Preset extends NamedEntity {
     id: 'builtin_${kind.name}',
     name: '内置${kind.label}',
     entries: [
+      if (kind == PresetKind.assistant)
+        const TextPromptEntry(
+          id: 'file_references',
+          name: '文件引用规则',
+          content:
+              '消息和工作空间 Markdown 文件支持相同的文件引用语法。附件使用真实附件 ID，工作空间文件使用 workspace:相对路径（以工作空间根目录为基准，使用 / 分隔）。'
+              '\n普通引用：[[workspace:文档/说明.md]]、[[workspace:文档/说明.md|说明文档]] 或 [说明文档](workspace:文档/说明.md)。附件可写为 [[附件ID]]。'
+              '\n在引用开头加 ! 表示预览，例如 ![[workspace:图片/示例.png]]、![说明文档](workspace:文档/说明.md) 或 ![[附件ID]]。'
+              '\n文本预览显示文件名及前几行，图片可点击放大，HTML 可点击在应用内渲染。普通引用只在点击时读取，预览会立即尝试读取文件。'
+              '\n仅引用已知的实际路径或工具返回的附件 ID，不虚构 ID，不使用设备绝对路径。引用不会自动将文件内容发送给模型；需要内容时应使用获授权的文件读取工具。',
+        ),
       if (kind == PresetKind.group)
         const TextPromptEntry(
           id: 'group',

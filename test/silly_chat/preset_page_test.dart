@@ -64,7 +64,8 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       if (done()) {
-        await tester.pumpAndSettle();
+        // 只等待路由过渡；返回设置页后可能继续异步加载其他配置。
+        await tester.pump(const Duration(milliseconds: 300));
         return;
       }
     }
@@ -220,10 +221,22 @@ void main() {
         find.byType(ReorderableListView),
       );
       // 验证拖拽结束时的真实列表回调及其保存结果，避免依赖手势时序。
-      list.onReorder(5, 0);
+      list.onReorder(Preset.builtIn(PresetKind.assistant).entries.length, 0);
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Switch).last);
+      await tester.scrollUntilVisible(
+        key('history'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(
+        find.descendant(of: key('history'), matching: find.byType(Switch)),
+      );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('本次请求不包含聊天历史'),
+        -180,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('本次请求不包含聊天历史'), findsOneWidget);
       await tester.tap(key('save-preset'));
       await waitFor(
@@ -239,6 +252,7 @@ void main() {
           ))!;
       expect(saved.entries.map((e) => e.name), [
         '后置提醒',
+        '文件引用规则',
         '世界书·角色前',
         '角色定义',
         '世界书·角色后',
@@ -322,6 +336,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.ensureVisible(key('add-prompt-entry'));
+      await tester.pumpAndSettle();
       expect(key('add-prompt-entry').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

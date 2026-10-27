@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/attachment.dart';
+import '../models/file_reference.dart';
 import '../storage/attachment_file_store.dart';
 import '../storage/json_file_store.dart';
 
@@ -137,13 +138,38 @@ class AttachmentRepository {
     }
   }
 
-  Future<void> save(ImageDraft draft) async {
-    if (draft.workspacePath != null) {
+  static AttachmentDraft prepareTextFile(
+    Uint8List bytes, {
+    required String name,
+  }) {
+    if (bytes.length > Attachment.maxTextBytes) {
+      throw const FormatException('文本附件最多支持 2 MB');
+    }
+    ReferenceFile.decodeText(bytes);
+    final mime =
+        ReferenceFile.isHtml(name)
+            ? 'text/html'
+            : RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(name)
+            ? 'text/markdown'
+            : 'text/plain';
+    return AttachmentDraft(
+      Attachment(
+        id: const Uuid().v4(),
+        purpose: AttachmentPurpose.messages,
+        originalName: name,
+        mimeType: mime,
+        byteLength: bytes.length,
+        createdAt: DateTime.now(),
+      ),
+      bytes,
+    );
+  }
+
+  Future<void> save(AttachmentDraft draft) async {
+    if (draft is ImageDraft && draft.workspacePath != null) {
       throw const FormatException('创作空间图片应保留路径引用，不能复制为附件');
     }
-    if (await _validateImage(draft.bytes) != draft.attachment.mimeType) {
-      throw const FormatException('附件格式与图片不匹配');
-    }
+    await _validateFile(draft.attachment, draft.bytes);
     await store.save(draft);
   }
 
@@ -161,5 +187,24 @@ class AttachmentRepository {
       throw const FormatException('图片附件格式不匹配');
     }
     return stored;
+  }
+
+  Future<({Attachment attachment, Uint8List bytes})> readFile(String id) async {
+    final stored = await store.read(AttachmentPurpose.messages, id);
+    await _validateFile(stored.attachment, stored.bytes);
+    return stored;
+  }
+
+  static Future<void> _validateFile(
+    Attachment attachment,
+    Uint8List bytes,
+  ) async {
+    if (attachment.isImage) {
+      if (await _validateImage(bytes) != attachment.mimeType) {
+        throw const FormatException('附件格式与图片不匹配');
+      }
+    } else {
+      ReferenceFile.decodeText(bytes);
+    }
   }
 }

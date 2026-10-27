@@ -1,29 +1,16 @@
 import 'dart:typed_data';
 
-import 'workspace_path.dart';
+import 'file_reference.dart';
 
 /// 聊天图片统一使用附件 ID 或创作空间相对路径引用。
 abstract final class ImageReference {
-  static const _workspacePrefix = 'workspace:';
-
-  static String workspace(String path) {
-    WorkspacePath.validate(path);
-    if (path == '.') throw const FormatException('图片路径不能是目录');
-    return '$_workspacePrefix$path';
-  }
+  static String workspace(String path) => FileReference.workspace(path);
 
   static String? workspacePath(String reference) =>
-      reference.startsWith(_workspacePrefix)
-          ? reference.substring(_workspacePrefix.length)
-          : null;
+      FileReference.workspacePathOf(reference);
 
   static void validate(String reference) {
-    final path = workspacePath(reference);
-    if (path != null) {
-      workspace(path);
-    } else if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(reference)) {
-      throw const FormatException('无效图片引用');
-    }
+    FileReference.parse(reference);
   }
 }
 
@@ -43,18 +30,24 @@ class Attachment {
       throw const FormatException('无效附件 ID');
     }
     if (!extensions.containsKey(mimeType) ||
-        byteLength <= 0 ||
-        byteLength > maxImageBytes) {
-      throw const FormatException('无效的图片附件信息');
+        byteLength < 0 ||
+        (isImage && byteLength == 0) ||
+        byteLength > (isImage ? maxImageBytes : maxTextBytes) ||
+        (!isImage && purpose != AttachmentPurpose.messages)) {
+      throw const FormatException('无效的附件信息');
     }
   }
 
   static const maxImageBytes = 10 * 1024 * 1024;
+  static const maxTextBytes = 2 * 1024 * 1024;
   static const extensions = {
     'image/jpeg': 'jpg',
     'image/png': 'png',
     'image/webp': 'webp',
     'image/gif': 'gif',
+    'text/plain': 'txt',
+    'text/markdown': 'md',
+    'text/html': 'html',
   };
   final String id;
   final AttachmentPurpose purpose;
@@ -62,6 +55,7 @@ class Attachment {
   final String mimeType;
   final int byteLength;
   final DateTime createdAt;
+  bool get isImage => mimeType.startsWith('image/');
   String get filename => '$id.${extensions[mimeType]}';
 
   factory Attachment.fromJson(Map<String, dynamic> json) => Attachment(
@@ -83,13 +77,23 @@ class Attachment {
   };
 }
 
-/// 尚未提交业务引用的图片，跟随编辑页/输入框草稿释放。
-class ImageDraft {
-  ImageDraft(this.attachment, Uint8List bytes, {this.workspacePath})
+/// 尚未提交业务引用的附件；内容不可变，跟随调用方草稿释放。
+class AttachmentDraft {
+  AttachmentDraft(this.attachment, Uint8List bytes)
     : bytes = Uint8List.fromList(bytes).asUnmodifiableView() {
     if (bytes.length != attachment.byteLength) {
-      throw const FormatException('附件信息与图片大小不匹配');
+      throw const FormatException('附件信息与文件大小不匹配');
     }
+  }
+
+  final Attachment attachment;
+  final Uint8List bytes;
+}
+
+/// 图片专用草稿继续用于头像、聊天和 ComfyUI。
+class ImageDraft extends AttachmentDraft {
+  ImageDraft(super.attachment, super.bytes, {this.workspacePath}) {
+    if (!attachment.isImage) throw const FormatException('此附件不是图片');
     if (workspacePath != null) {
       ImageReference.workspace(workspacePath!);
       if (attachment.purpose != AttachmentPurpose.messages) {
@@ -98,8 +102,6 @@ class ImageDraft {
     }
   }
 
-  final Attachment attachment;
-  final Uint8List bytes;
   final String? workspacePath;
   String get reference =>
       workspacePath == null
