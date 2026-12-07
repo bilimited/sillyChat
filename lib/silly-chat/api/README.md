@@ -37,6 +37,8 @@ await connections.close();
 - `openaiResponses`：`/responses`，保留现有 OpenAI Responses 的编码、SSE 与加密推理回传。
 - `deepseek`：`/chat/completions`，处理 DeepSeek 专用 thinking、工具限制、历史 reasoning_content、模型能力查询和余额。
 - `openaiChatCompletions`：通用 `/chat/completions`，不发送 DeepSeek 专用字段，不自动切换协议；支持文本、图片、工具与拒绝内容。兼容服务的具体能力仍由服务端决定。
+- `zhipu`：智谱 `/api/paas/v4/chat/completions`，发送 `thinking` 与 `reasoning_effort`，使用 `max_tokens`，服务端仅接受 auto 工具选择；接受但不回传历史推理内容。
+- `minimax`：MiniMax `/v1/chat/completions`，发送 `thinking`（adaptive/disabled）、`reasoning_effort` 与 `reasoning_split`，使用 `max_completion_tokens`；工具轮次回传 `reasoning_content`，`none` 工具选择通过不下发工具实现；仅支持图片输入。
 - 两种 Chat Completions 实现只共享响应解码器，编码各自独立。通用实现当前拒绝推理历史回传，避免猜测兼容性。
 - 通用 Chat Completions 流式请求开启 `stream_options.include_usage`，解码器独立处理用量块（包括空 `choices`）；DeepSeek 最后内容块和 Responses 终态中的用量统一为 `TokenUsage.inputTokens` 等字段。应用消息只保存本次输入量和窗口快照，不累计通信层用量。
 - `ModelDescriptor` 位于 `model_descriptor.dart`，未知能力为 null，不等于不支持。能力优先级为本次请求 `modelOverride`、当前客户端最近发现的非空字段、未知默认值。通信层不再按品牌自动套用静态模型目录；预装和缓存能力由应用按服务商解析后传入。

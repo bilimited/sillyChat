@@ -9,6 +9,7 @@ import '../../notifiers/character_notifier.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import '../../widgets/character_avatar.dart';
+import '../../widgets/provider_logo.dart';
 import '../character/character_editor_page.dart';
 import '../character/identity_switch_page.dart';
 import 'provider_list_page.dart';
@@ -16,6 +17,7 @@ import 'model_picker_page.dart';
 import 'appearance_settings_page.dart';
 import '../preset/preset_editor_page.dart';
 import '../comfyui/comfy_settings_page.dart';
+import '../shortcut/shortcut_list_page.dart';
 import 'data_transfer_page.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -80,6 +82,14 @@ class SettingsPage extends ConsumerWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => open(AppearanceSettingsPage(settings: value)),
                 ),
+                ListTile(
+                  key: const ValueKey('shortcut-settings'),
+                  leading: const Icon(Icons.bolt_outlined),
+                  title: const Text('快捷指令'),
+                  subtitle: const Text('选中消息文字添加，输入 / 快速插入'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const ShortcutListPage()),
+                ),
                 const Divider(),
                 ListTile(
                   key: const ValueKey('api-settings'),
@@ -100,6 +110,10 @@ class SettingsPage extends ConsumerWidget {
                 const Divider(),
                 ListTile(
                   key: const ValueKey('default-model'),
+                  leading: ProviderLogo(
+                    providerId: value.defaultModel?.providerId,
+                    size: 36,
+                  ),
                   title: const Text('默认模型'),
                   subtitle: Text(label(value.defaultModel, '未选择')),
                   trailing: const Icon(Icons.chevron_right),
@@ -110,6 +124,12 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 ListTile(
                   key: const ValueKey('quick-model'),
+                  leading: ProviderLogo(
+                    providerId:
+                        value.quickModel?.providerId ??
+                        value.defaultModel?.providerId,
+                    size: 36,
+                  ),
                   title: const Text('快速模型'),
                   subtitle: Text(label(value.quickModel, '跟随默认模型')),
                   trailing: const Icon(Icons.chevron_right),

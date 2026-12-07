@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../models/app_settings.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
+import '../../widgets/provider_logo.dart';
 import 'provider_editor_dialog.dart';
 
 class ProviderDetailPage extends ConsumerStatefulWidget {
@@ -177,7 +178,13 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
         entry.models.firstOrNull;
     return Scaffold(
       appBar: AppBar(
-        title: Text(entry.name),
+        title: Row(
+          children: [
+            ProviderLogo(providerId: entry.id, size: 26),
+            const SizedBox(width: 10),
+            Flexible(child: Text(entry.name, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
         actions: [
           if (!entry.profile.isBuiltin) ...[
             IconButton(

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../repositories/entity_repository.dart';
 import '../models/named_entity.dart';
+import '../storage/entity_revision.dart';
 
 /// 模块唯一的列表状态。写入成功后刷新；失败保留已有状态并向调用方抛出。
 abstract class EntityNotifier<T extends NamedEntity>
@@ -56,5 +57,36 @@ abstract class EntityNotifier<T extends NamedEntity>
         await repo.save(next);
       });
   Future<void> delete(String id) => mutateEntities((repo) => repo.delete(id));
+
+  /// 修改必须携带读取时拿到的版本；比对和保存都在同一队列内完成，
+  /// 因此用户与工具同时修改时，后提交的一方会得到冲突而不是静默覆盖。
+  Future<void> updateIfRevision(
+    String id,
+    String expectedRevision,
+    T Function(T) change,
+  ) => mutateEntities((repo) async {
+    final current = await repo.get(id);
+    if (current == null) throw EntityMissing(id);
+    final revision = entityRevision(current.toJson());
+    if (revision != expectedRevision) {
+      throw EntityConflict(id, revision);
+    }
+    final next = change(current);
+    if (next.id != id) throw ArgumentError('不能修改实体 ID');
+    await validateEntity(next);
+    await repo.save(next);
+  });
+
+  Future<void> deleteIfRevision(String id, String expectedRevision) =>
+      mutateEntities((repo) async {
+        final current = await repo.get(id);
+        if (current == null) throw EntityMissing(id);
+        final revision = entityRevision(current.toJson());
+        if (revision != expectedRevision) {
+          throw EntityConflict(id, revision);
+        }
+        await repo.delete(id);
+      });
+
   Future<void> reload() => mutateEntities((_) async {}, recover: true);
 }

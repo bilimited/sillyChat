@@ -3,38 +3,71 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// 输入区上方的补全浮层。触发规则、候选数据及选择后的输入修改由调用方提供。
-class InputAutocomplete<T extends Object> extends StatefulWidget {
+/// 一个输入触发器的配置。查询规则、候选数据及选择后的输入修改由调用方提供。
+///
+/// 用 [InputTrigger.of] 构造：泛型只用于约束调用方参数，内部以 `Object`
+/// 存档回调，避免把 `InputTrigger<A>` 当成 `InputTrigger<Object>` 时的函数参数型变错误。
+class InputTrigger {
+  InputTrigger._({
+    required this.queryFor,
+    required this.optionsFor,
+    required this.buildOption,
+    required this.onSelected,
+    this.placeholderBuilder,
+    this.optionHeight = 36,
+  });
+
+  static InputTrigger of<T extends Object>({
+    required String? Function(TextEditingValue value) queryFor,
+    required Iterable<T> Function(String query) optionsFor,
+    required Widget Function(BuildContext context, T option) optionBuilder,
+    required ValueChanged<T> onSelected,
+    WidgetBuilder? placeholderBuilder,
+    double optionHeight = 36,
+  }) => InputTrigger._(
+    queryFor: queryFor,
+    optionsFor: (query) => optionsFor(query).cast<Object>(),
+    buildOption: (context, option) => optionBuilder(context, option as T),
+    onSelected: (option) => onSelected(option as T),
+    placeholderBuilder: placeholderBuilder,
+    optionHeight: optionHeight,
+  );
+
+  /// 返回查询文本表示正在触发，返回 null 表示不触发。
+  final String? Function(TextEditingValue value) queryFor;
+  final Iterable<Object> Function(String query) optionsFor;
+  final Widget Function(BuildContext context, Object option) buildOption;
+  final ValueChanged<Object> onSelected;
+
+  /// 无候选或被过滤空时的提示内容。
+  final WidgetBuilder? placeholderBuilder;
+
+  /// 单条候选高度；两行内容需要更高的行高。
+  final double optionHeight;
+}
+
+/// 输入区上方的补全浮层，可同时挂多个互斥触发器，按列表顺序取第一个命中的。
+class InputAutocomplete extends StatefulWidget {
   const InputAutocomplete({
     super.key,
     required this.controller,
     required this.focusNode,
-    required this.queryFor,
-    required this.optionsFor,
-    required this.optionBuilder,
-    required this.onSelected,
+    required this.triggers,
     required this.child,
     this.enabled = true,
-    this.placeholderBuilder,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
-  final String? Function(TextEditingValue) queryFor;
-  final Iterable<T> Function(String query) optionsFor;
-  final Widget Function(BuildContext context, T option) optionBuilder;
-  final ValueChanged<T> onSelected;
+  final List<InputTrigger> triggers;
   final Widget child;
   final bool enabled;
-  final WidgetBuilder? placeholderBuilder;
 
   @override
-  State<InputAutocomplete<T>> createState() => _InputAutocompleteState<T>();
+  State<InputAutocomplete> createState() => _InputAutocompleteState();
 }
 
-class _InputAutocompleteState<T extends Object>
-    extends State<InputAutocomplete<T>> {
-  static const _optionHeight = 36.0;
+class _InputAutocompleteState extends State<InputAutocomplete> {
   final _portal = OverlayPortalController();
   final _link = LayerLink();
   final _anchor = GlobalKey();
@@ -43,12 +76,17 @@ class _InputAutocompleteState<T extends Object>
   String? _dismissedText;
   bool _scheduled = false;
 
-  String? get _query => widget.queryFor(widget.controller.value);
-  bool get _open =>
-      widget.enabled &&
-      widget.focusNode.hasFocus &&
-      _query != null &&
-      _dismissedText != widget.controller.text;
+  ({InputTrigger trigger, String query})? get _active {
+    if (!widget.enabled || !widget.focusNode.hasFocus) return null;
+    if (_dismissedText == widget.controller.text) return null;
+    for (final trigger in widget.triggers) {
+      final query = trigger.queryFor(widget.controller.value);
+      if (query != null) return (trigger: trigger, query: query);
+    }
+    return null;
+  }
+
+  bool get _open => _active != null;
 
   @override
   void initState() {
@@ -59,7 +97,7 @@ class _InputAutocompleteState<T extends Object>
   }
 
   @override
-  void didUpdateWidget(covariant InputAutocomplete<T> oldWidget) {
+  void didUpdateWidget(covariant InputAutocomplete oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.enabled && widget.enabled) _dismissedText = null;
     if (oldWidget.controller != widget.controller) {
@@ -100,14 +138,17 @@ class _InputAutocompleteState<T extends Object>
     _portal.hide();
   }
 
-  void _select(T option) {
+  void _select(InputTrigger trigger, Object option) {
     _dismiss();
-    widget.onSelected(option);
+    trigger.onSelected(option);
+    // 选择后保持关闭：插入文本本身带有触发符号时也不会立刻重新打开。
+    _dismissedText = widget.controller.text;
     widget.focusNode.requestFocus();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (!_open ||
+    final active = _active;
+    if (active == null ||
         !widget.controller.value.composing.isCollapsed ||
         (event is! KeyDownEvent && event is! KeyRepeatEvent) ||
         HardwareKeyboard.instance.isControlPressed ||
@@ -119,14 +160,14 @@ class _InputAutocompleteState<T extends Object>
       _dismiss();
       return KeyEventResult.handled;
     }
-    final options = widget.optionsFor(_query!).toList();
+    final options = active.trigger.optionsFor(active.query).toList();
     if (options.isEmpty) return KeyEventResult.ignored;
     final index = _selected.clamp(0, options.length - 1);
     if (event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter) {
       if (HardwareKeyboard.instance.isShiftPressed)
         return KeyEventResult.ignored;
-      _select(options[index]);
+      _select(active.trigger, options[index]);
       return KeyEventResult.handled;
     }
     final direction = switch (event.logicalKey) {
@@ -136,9 +177,10 @@ class _InputAutocompleteState<T extends Object>
     };
     if (direction == 0) return KeyEventResult.ignored;
     setState(() => _selected = (index + direction) % options.length);
+    final height = active.trigger.optionHeight;
     if (_scroll.hasClients) {
-      final top = _selected * _optionHeight;
-      final bottom = top + _optionHeight;
+      final top = _selected * height;
+      final bottom = top + height;
       final position = _scroll.position;
       if (top < position.pixels) {
         _scroll.jumpTo(top);
@@ -155,7 +197,8 @@ class _InputAutocompleteState<T extends Object>
   }
 
   Widget _overlay(BuildContext context) {
-    if (!_open) return const SizedBox.shrink();
+    final active = _active;
+    if (active == null) return const SizedBox.shrink();
     final box = _anchor.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return const SizedBox.shrink();
     final available =
@@ -163,7 +206,9 @@ class _InputAutocompleteState<T extends Object>
         MediaQuery.paddingOf(context).top -
         12;
     if (available <= 0) return const SizedBox.shrink();
-    final options = widget.optionsFor(_query!).toList();
+    final trigger = active.trigger;
+    final height = trigger.optionHeight;
+    final options = trigger.optionsFor(active.query).toList();
     final selected = _selected.clamp(0, math.max(0, options.length - 1));
     return Positioned(
       top: 0,
@@ -182,7 +227,9 @@ class _InputAutocompleteState<T extends Object>
             borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: math.min(180, available)),
+              constraints: BoxConstraints(
+                maxHeight: math.min(height * 5, available),
+              ),
               child:
                   options.isEmpty
                       ? SingleChildScrollView(
@@ -191,21 +238,21 @@ class _InputAutocompleteState<T extends Object>
                           vertical: 8,
                         ),
                         child:
-                            widget.placeholderBuilder?.call(context) ??
+                            trigger.placeholderBuilder?.call(context) ??
                             const Text('没有匹配项'),
                       )
                       : ListView.builder(
                         controller: _scroll,
                         shrinkWrap: true,
                         padding: EdgeInsets.zero,
-                        itemExtent: _optionHeight,
+                        itemExtent: height,
                         itemCount: options.length,
                         itemBuilder:
                             (context, index) => Semantics(
                               selected: index == selected,
                               child: InkWell(
                                 canRequestFocus: false,
-                                onTap: () => _select(options[index]),
+                                onTap: () => _select(trigger, options[index]),
                                 child: Ink(
                                   color:
                                       index == selected
@@ -218,7 +265,7 @@ class _InputAutocompleteState<T extends Object>
                                   ),
                                   child: Align(
                                     alignment: Alignment.centerLeft,
-                                    child: widget.optionBuilder(
+                                    child: trigger.buildOption(
                                       context,
                                       options[index],
                                     ),

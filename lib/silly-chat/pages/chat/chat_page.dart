@@ -17,9 +17,11 @@ import '../../notifiers/chat_group_notifier.dart';
 import '../../models/message.dart';
 import '../../models/message_history.dart';
 import '../../models/lorebook.dart';
+import '../../models/shortcut.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../notifiers/lorebook_context.dart';
 import '../../notifiers/lorebook_notifier.dart';
+import '../../notifiers/shortcut_notifier.dart';
 import '../../notifiers/chat_notifier.dart';
 import '../../notifiers/side_chat_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
@@ -30,6 +32,7 @@ import '../../widgets/character_wheel.dart';
 import '../../widgets/chat_composer.dart';
 import '../../widgets/chat_lorebook_chips.dart';
 import '../../widgets/input_autocomplete.dart';
+import '../../widgets/shortcut_input.dart';
 import '../../widgets/message_bubble.dart';
 import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
@@ -215,6 +218,56 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void _notice(String text) {
     if (mounted)
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// 选区菜单写入：只保存内容，名称由内容派生。
+  Future<void> _addShortcut(String text) async {
+    final content = text.trim();
+    if (content.isEmpty) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final notifier = container.read(shortcutsProvider.notifier);
+    final items =
+        container.read(shortcutsProvider).asData?.value.items ??
+        const <Shortcut>[];
+    for (final shortcut in items) {
+      if (shortcut.content == content) {
+        _notice('该内容已在快捷指令中');
+        return;
+      }
+    }
+    try {
+      final shortcut = await notifier.add(content);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('已添加到快捷指令'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () => notifier.deleteAndCompact(shortcut.id),
+          ),
+        ),
+      );
+    } catch (_) {
+      _notice('添加失败，请重试');
+    }
+  }
+
+  /// 用指令内容替换输入框中从 `/` 到光标的那一段，保留前后正文。
+  void _insertShortcut(Shortcut shortcut) {
+    final token = shortcutToken(_input.value);
+    if (token == null) return;
+    final text = _input.text.replaceRange(
+      token.start,
+      token.end,
+      shortcut.content,
+    );
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+        offset: token.start + shortcut.content.length,
+      ),
+    );
+    _inputFocus.requestFocus();
   }
 
   Future<void> _send(Character? character, ChatGroup? group) async {
@@ -934,6 +987,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         id == null ? const ChatReplyState() : ref.watch(chatReplyProvider(id));
     final settings = ref.watch(settingsProvider);
     final lorebooks = ref.watch(lorebooksProvider);
+    final shortcuts = ref.watch(sortedShortcutsProvider);
+    final shortcutItems = shortcuts.asData?.value ?? const <Shortcut>[];
     final booksById = {
       for (final book in lorebooks.asData?.value.items ?? <Lorebook>[])
         book.id: book,
@@ -1061,6 +1116,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       sameMessageSender(messages[index - 1].sender, sender),
                 ),
                 onTapLink: _openLink,
+                onAddShortcut: _addShortcut,
                 selected: _selectedMessageId == message.id,
                 onSelect:
                     () => setState(
@@ -1237,84 +1293,141 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                               ),
                           ],
                         ),
-                      InputAutocomplete<Lorebook>(
+                      InputAutocomplete(
                         controller: _input,
                         focusNode: _inputFocus,
                         enabled: ready && !sourcesUnavailable && !busy,
-                        queryFor: _lorebookQuery,
-                        optionsFor:
-                            (query) =>
-                                lorebooks.isLoading || lorebooks.hasError
-                                    ? const <Lorebook>[]
-                                    : booksById.values.where(
-                                      (book) =>
-                                          !sources.containsKey(book.id) &&
-                                          !boundLorebookIds.contains(book.id) &&
-                                          book.name.toLowerCase().contains(
-                                            query,
-                                          ),
-                                    ),
-                        optionBuilder:
-                            (context, book) => Row(
-                              key: ValueKey('suggest-lorebook-${book.id}'),
-                              children: [
-                                const Icon(
-                                  Icons.auto_stories_outlined,
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    book.name,
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                        placeholderBuilder:
-                            (context) =>
-                                lorebooks.isLoading
-                                    ? const Row(
-                                      children: [
-                                        SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                        SizedBox(width: 12),
-                                        Text('正在加载世界书…'),
-                                      ],
-                                    )
-                                    : lorebooks.hasError
-                                    ? Row(
-                                      children: [
-                                        const Expanded(child: Text('世界书加载失败')),
-                                        TextButton(
-                                          onPressed:
-                                              () => ref.invalidate(
-                                                lorebooksProvider,
+                        triggers: <InputTrigger>[
+                          InputTrigger.of<Lorebook>(
+                            queryFor: _lorebookQuery,
+                            optionsFor:
+                                (query) =>
+                                    lorebooks.isLoading || lorebooks.hasError
+                                        ? const <Lorebook>[]
+                                        : booksById.values.where(
+                                          (book) =>
+                                              !sources.containsKey(book.id) &&
+                                              !boundLorebookIds.contains(
+                                                book.id,
+                                              ) &&
+                                              book.name.toLowerCase().contains(
+                                                query,
                                               ),
-                                          child: const Text('重试'),
                                         ),
-                                      ],
-                                    )
-                                    : Text(
-                                      lorebooks
-                                                  .asData
-                                                  ?.value
-                                                  .issues
-                                                  .isNotEmpty ??
-                                              false
-                                          ? '没有可选的匹配世界书，部分世界书无法读取。'
-                                          : '没有可选的匹配世界书',
+                            optionBuilder:
+                                (context, book) => Row(
+                                  key: ValueKey('suggest-lorebook-${book.id}'),
+                                  children: [
+                                    const Icon(
+                                      Icons.auto_stories_outlined,
+                                      size: 16,
                                     ),
-                        onSelected:
-                            (book) => _activateLorebook(book, character, group),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        book.name,
+                                        style:
+                                            Theme.of(
+                                              context,
+                                            ).textTheme.bodySmall,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            placeholderBuilder:
+                                (context) =>
+                                    lorebooks.isLoading
+                                        ? const Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                            SizedBox(width: 12),
+                                            Text('正在加载世界书…'),
+                                          ],
+                                        )
+                                        : lorebooks.hasError
+                                        ? Row(
+                                          children: [
+                                            const Expanded(
+                                              child: Text('世界书加载失败'),
+                                            ),
+                                            TextButton(
+                                              onPressed:
+                                                  () => ref.invalidate(
+                                                    lorebooksProvider,
+                                                  ),
+                                              child: const Text('重试'),
+                                            ),
+                                          ],
+                                        )
+                                        : Text(
+                                          lorebooks
+                                                      .asData
+                                                      ?.value
+                                                      .issues
+                                                      .isNotEmpty ??
+                                                  false
+                                              ? '没有可选的匹配世界书，部分世界书无法读取。'
+                                              : '没有可选的匹配世界书',
+                                        ),
+                            onSelected:
+                                (book) =>
+                                    _activateLorebook(book, character, group),
+                          ),
+                          InputTrigger.of<Shortcut>(
+                            queryFor: shortcutQuery,
+                            optionsFor:
+                                (query) => (query.isEmpty
+                                        ? shortcutItems
+                                        : shortcutItems.where(
+                                          (shortcut) => shortcut.content
+                                              .toLowerCase()
+                                              .contains(query),
+                                        ))
+                                    .take(50),
+                            optionBuilder:
+                                (context, shortcut) => Text(
+                                  shortcut.content.replaceAll(
+                                    RegExp(r'\s+'),
+                                    ' ',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                            placeholderBuilder:
+                                (context) =>
+                                    shortcuts.isLoading
+                                        ? const Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                            SizedBox(width: 12),
+                                            Text('正在加载快捷指令…'),
+                                          ],
+                                        )
+                                        : Text(
+                                          shortcuts.hasError
+                                              ? '快捷指令读取失败，请在设置中重试'
+                                              : shortcutItems.isEmpty
+                                              ? '还没有快捷指令，选中消息文字即可添加'
+                                              : '没有匹配的快捷指令',
+                                        ),
+                            onSelected: _insertShortcut,
+                          ),
+                        ],
                         child: ChatComposer(
                           controller: _input,
                           focusNode: _inputFocus,

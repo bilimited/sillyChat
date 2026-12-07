@@ -9,6 +9,19 @@ class EntityLoadIssue {
   final StackTrace stackTrace;
 }
 
+/// 目标不存在：可能已被删除，调用方不应把它当作权限问题。
+class EntityMissing implements Exception {
+  const EntityMissing(this.id);
+  final String id;
+}
+
+/// 版本不一致：读取后有人（用户或其他工具）修改过，必须重新读取。
+class EntityConflict implements Exception {
+  const EntityConflict(this.id, this.currentRevision);
+  final String id;
+  final String currentRevision;
+}
+
 /// 损坏实体单独报告，调用方仍能展示其余有效数据。
 class EntityCollection<T extends NamedEntity> {
   EntityCollection(

@@ -13,6 +13,7 @@ import '../repositories/lorebook_repository.dart';
 import '../repositories/preset_repository.dart';
 import '../repositories/provider_repository.dart';
 import '../repositories/settings_repository.dart';
+import '../repositories/shortcut_repository.dart';
 import '../repositories/workspace_repository.dart';
 import '../storage/json_file_store.dart';
 import 'chat_notifier.dart';
@@ -64,6 +65,7 @@ class DataTransferNotifier extends Notifier<bool> {
         characterRepositoryProvider,
         chatGroupRepositoryProvider,
         lorebookRepositoryProvider,
+        shortcutRepositoryProvider,
         conversationRepositoryProvider,
         settingsRepositoryProvider,
         presetRepositoryProvider,

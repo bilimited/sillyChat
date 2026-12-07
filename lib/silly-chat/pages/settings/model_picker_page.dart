@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/app_settings.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
+import '../../widgets/provider_logo.dart';
 import 'provider_list_page.dart';
 
 class ModelPickerPage extends ConsumerStatefulWidget {
@@ -80,9 +81,18 @@ class _ModelPickerPageState extends ConsumerState<ModelPickerPage> {
                         horizontal: 16,
                         vertical: 12,
                       ),
-                      child: Text(
-                        '${entry.name}${entry.hasKey ? '' : '（未配置 Key）'}',
-                        style: Theme.of(context).textTheme.titleSmall,
+                      child: Row(
+                        children: [
+                          ProviderLogo(providerId: entry.id, size: 24),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Text(
+                              '${entry.name}${entry.hasKey ? '' : '（未配置 Key）'}',
+                              style: Theme.of(context).textTheme.titleSmall,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     for (final model in entry.models)

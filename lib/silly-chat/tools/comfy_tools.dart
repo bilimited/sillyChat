@@ -11,6 +11,7 @@ import '../models/attachment.dart';
 import '../models/character.dart';
 import '../models/comfy_workflow.dart';
 import '../models/message_part.dart';
+import '../models/tool_category.dart';
 import '../models/tool_permissions.dart';
 import '../notifiers/character_notifier.dart';
 import '../notifiers/comfy_settings_notifier.dart';
@@ -18,6 +19,7 @@ import '../notifiers/comfy_workflow_notifier.dart';
 import '../notifiers/comfy_task_notifier.dart';
 import '../repositories/attachment_repository.dart';
 import '../repositories/workspace_repository.dart';
+import 'tool_context.dart';
 
 final comfyToolsProvider = Provider(ComfyTools.new);
 
@@ -84,6 +86,7 @@ class ComfyTools {
           }).toSet();
       final settings = await ref.read(comfySettingsProvider.future);
       if (settings.baseUrl.isEmpty) return const [];
+      if (!permissions.permits(ToolCategory.comfy)) return const [];
       final presets =
           (await ref.read(comfyWorkflowsProvider.future)).items.where((p) {
             try {
@@ -95,12 +98,7 @@ class ComfyTools {
           }).toList();
       return [
         for (final type in ComfyWorkflowType.values)
-          if (permissions.permitsTool(
-                type == ComfyWorkflowType.textToImage
-                    ? 'comfy_text_to_image'
-                    : 'comfy_image_to_image',
-              ) &&
-              presets.any((p) => p.type == type))
+          if (presets.any((p) => p.type == type))
             ToolDefinition(
               name:
                   type == ComfyWorkflowType.textToImage
@@ -162,19 +160,16 @@ class ComfyTools {
     String characterId,
     String name,
     Map<String, dynamic> args, {
-    required String conversationId,
-    required String toolCallId,
-    Set<String> imageReferences = const {},
-    bool Function()? isCancelled,
+    required ToolCallContext context,
   }) async {
     try {
       args = freezeJson(args) as Map<String, dynamic>;
-      imageReferences = Set.unmodifiable(imageReferences);
+      final imageReferences = context.imageReferences;
       await ref.read(charactersProvider.future);
       void authorize() {
-        if (isCancelled?.call() == true)
+        if (context.isCancelled?.call() == true)
           throw const ComfyException('cancelled', '工具调用已停止');
-        if (!_permissions(characterId).permitsTool(name))
+        if (!_permissions(characterId).permits(ToolCategory.comfy))
           throw const ComfyException('permission_denied', '此助手未获该图像工具授权');
       }
 
@@ -290,20 +285,20 @@ class ComfyTools {
                 workflow: workflow,
                 prompt: args['prompt'] as String,
                 parameters: parameters,
-                conversationId: conversationId,
-                toolCallId: toolCallId,
+                conversationId: context.conversationId,
+                toolCallId: context.toolCallId,
                 authorize: authorizeImages,
-                isCancelled: isCancelled,
+                isCancelled: context.isCancelled,
               )
               : await notifier.imageToImage(
                 workflow: workflow,
                 prompt: args['prompt'] as String,
                 images: images,
                 parameters: parameters,
-                conversationId: conversationId,
-                toolCallId: toolCallId,
+                conversationId: context.conversationId,
+                toolCallId: context.toolCallId,
                 authorize: authorizeImages,
-                isCancelled: isCancelled,
+                isCancelled: context.isCancelled,
               );
       return {
         'ok': true,

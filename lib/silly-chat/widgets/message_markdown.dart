@@ -5,6 +5,7 @@ import '../models/file_reference.dart';
 import 'app_theme.dart';
 import 'file_reference/file_reference_view.dart';
 import 'file_reference/open_file_reference.dart';
+import 'shortcut_selection_area.dart';
 
 /// 普通消息与后续特殊消息共用的正文，不读取消息状态或旧版控制器。
 class MessageMarkdown extends StatelessWidget {
@@ -14,12 +15,16 @@ class MessageMarkdown extends StatelessWidget {
     this.style,
     this.onTapLink,
     this.onTap,
+    this.onAddShortcut,
   });
 
   final String content;
   final TextStyle? style;
   final ValueChanged<String>? onTapLink;
   final VoidCallback? onTap;
+
+  /// 选中正文后可从菜单把这段文字存为快捷指令。
+  final ValueChanged<String>? onAddShortcut;
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +39,8 @@ class MessageMarkdown extends StatelessWidget {
         .merge(style);
     final foreground = text.color ?? colors.onSurface;
     TextStyle heading(TextStyle? base) => base!.copyWith(color: foreground);
-    return SelectionArea(
+    return ShortcutSelectionArea(
+      onAddShortcut: onAddShortcut,
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.translucent,

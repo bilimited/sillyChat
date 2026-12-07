@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/character.dart';
+import '../../models/tool_category.dart';
 import '../../models/tool_permissions.dart';
 import '../../widgets/assistant_tool_permissions_fields.dart';
 import '../../models/attachment.dart';
@@ -40,7 +41,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   late final TextEditingController _allowedDirectories;
   late final TextEditingController _deniedDirectories;
   late bool _allTools;
-  late final Set<String> _toolIds;
+  late final Set<ToolCategory> _categories;
   late final List<CharacterRelation> _relations;
   late List<String> _lorebookIds;
   bool _saving = false;
@@ -66,7 +67,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           ? const ToolPermissions.none()
           : ToolPermissions(
             allTools: _allTools,
-            toolIds: _toolIds,
+            categories: _categories,
             allowedDirectories: AssistantToolPermissionsFields.parseDirectories(
               _allowedDirectories.text,
             ),
@@ -82,7 +83,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     final permissions =
         original?.toolPermissions ?? const ToolPermissions.all();
     _allTools = permissions.allTools;
-    _toolIds = permissions.toolIds.toSet();
+    _categories = permissions.categories.toSet();
     _allowedDirectories = TextEditingController(
       text: permissions.allowedDirectories.join('\n'),
     );
@@ -120,8 +121,8 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
             : <CharacterRelation>[];
     return (!_isRoleplay &&
             (_allTools != permissions.allTools ||
-                _toolIds.length != permissions.toolIds.length ||
-                !_toolIds.containsAll(permissions.toolIds) ||
+                _categories.length != permissions.categories.length ||
+                !_categories.containsAll(permissions.categories) ||
                 _allowedDirectories.text !=
                     permissions.allowedDirectories.join('\n') ||
                 _deniedDirectories.text !=
@@ -624,18 +625,18 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                       if (!_isRoleplay)
                         AssistantToolPermissionsFields(
                           allTools: _allTools,
-                          toolIds: _toolIds,
+                          categories: _categories,
                           allowedDirectories: _allowedDirectories,
                           deniedDirectories: _deniedDirectories,
                           enabled: !_busy,
                           onAllToolsChanged:
                               (value) => setState(() => _allTools = value),
-                          onToolChanged:
-                              (id, allowed) => setState(() {
+                          onCategoryChanged:
+                              (category, allowed) => setState(() {
                                 if (allowed) {
-                                  _toolIds.add(id);
+                                  _categories.add(category);
                                 } else {
-                                  _toolIds.remove(id);
+                                  _categories.remove(category);
                                 }
                               }),
                         )

@@ -6,9 +6,11 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'adapters/deepseek_adapter.dart';
+import 'adapters/minimax_adapter.dart';
 import 'adapters/openai_adapter.dart';
 import 'adapters/openai_chat_completions_adapter.dart';
 import 'adapters/provider_adapter.dart';
+import 'adapters/zhipu_adapter.dart';
 import 'api_config.dart';
 import 'api_error.dart';
 import 'chat_message.dart';
@@ -106,6 +108,8 @@ class ApiClient {
         ApiAdapterType.openaiResponses => OpenAiAdapter(),
         ApiAdapterType.deepseek => DeepSeekAdapter(),
         ApiAdapterType.openaiChatCompletions => OpenAiChatCompletionsAdapter(),
+        ApiAdapterType.zhipu => ZhipuAdapter(),
+        ApiAdapterType.minimax => MinimaxAdapter(),
       } {
     config.validate();
     _dio.options.connectTimeout = config.connectTimeout;

@@ -1,7 +1,13 @@
 import 'api_error.dart';
 
 /// 通信实现，与用户添加的服务商身份分开。
-enum ApiAdapterType { openaiResponses, deepseek, openaiChatCompletions }
+enum ApiAdapterType {
+  openaiResponses,
+  deepseek,
+  openaiChatCompletions,
+  zhipu,
+  minimax,
+}
 
 class ApiNetworkOptions {
   const ApiNetworkOptions({

@@ -1,35 +1,36 @@
+import 'tool_category.dart';
 import 'workspace_path.dart';
 
-/// 权限只属于助手。工具 ID 和目录都是字符串；目录规则匹配整段子树。
+/// 权限只属于助手。授权按工具类别划分，目录规则只对工作空间类工具生效。
 final class ToolPermissions {
   const ToolPermissions.all()
     : allTools = true,
-      toolIds = const [],
+      categories = const {
+        ToolCategory.data,
+        ToolCategory.chat,
+        ToolCategory.workspace,
+        ToolCategory.comfy,
+      },
       allowedDirectories = const ['.'],
       deniedDirectories = const [];
 
   const ToolPermissions.none()
     : allTools = false,
-      toolIds = const [],
+      categories = const {},
       allowedDirectories = const [],
       deniedDirectories = const [];
 
   factory ToolPermissions({
     required bool allTools,
-    Iterable<String> toolIds = const [],
+    Iterable<ToolCategory> categories = const [],
     Iterable<String> allowedDirectories = const ['.'],
     Iterable<String> deniedDirectories = const [],
   }) {
-    final ids = List<String>.unmodifiable(toolIds);
-    if (ids.any((id) => id.trim().isEmpty) ||
-        ids.toSet().length != ids.length) {
-      throw const FormatException('工具 ID 不能为空或重复');
-    }
     List<String> paths(Iterable<String> values) =>
         List.unmodifiable(values.map(WorkspacePath.validate).toSet());
     return ToolPermissions._(
       allTools,
-      ids,
+      Set.unmodifiable(categories),
       paths(allowedDirectories),
       paths(deniedDirectories),
     );
@@ -37,39 +38,67 @@ final class ToolPermissions {
 
   const ToolPermissions._(
     this.allTools,
-    this.toolIds,
+    this.categories,
     this.allowedDirectories,
     this.deniedDirectories,
   );
 
   final bool allTools;
-  final List<String> toolIds;
+  final Set<ToolCategory> categories;
   final List<String> allowedDirectories;
   final List<String> deniedDirectories;
 
   factory ToolPermissions.fromJson(Map<String, dynamic> json) {
-    if (json['allTools'] is! bool ||
-        json['toolIds'] is! List ||
-        json['allowedDirectories'] is! List ||
-        json['deniedDirectories'] is! List) {
+    if (json['allTools'] is! bool) {
       throw const FormatException('无效的工具授权配置');
     }
+    final allTools = json['allTools'] as bool;
+    final categories = <ToolCategory>{};
+    if (json['categories'] is List) {
+      for (final value in json['categories'] as List) {
+        if (value is! String) throw const FormatException('无效的工具类别');
+        final category = ToolCategory.fromId(value);
+        // 未知类别可能来自更新版本，忽略即可，不影响其余授权。
+        if (category != null) categories.add(category);
+      }
+    }
+    // v5 及更早版本按单个工具授权；升级时按前缀折算成类别。
+    if (json['toolIds'] is List) {
+      for (final value in json['toolIds'] as List) {
+        if (value is! String) continue;
+        if (value.startsWith('workspace_')) {
+          categories.add(ToolCategory.workspace);
+        } else if (value.startsWith('comfy_')) {
+          categories.add(ToolCategory.comfy);
+        }
+      }
+    }
+    List<String> directories(Object? value, List<String> fallback) {
+      if (value == null) return fallback;
+      if (value is! List) throw const FormatException('无效的目录授权');
+      return value.cast<String>();
+    }
+
     return ToolPermissions(
-      allTools: json['allTools'] as bool,
-      toolIds: (json['toolIds'] as List).cast<String>(),
-      allowedDirectories: (json['allowedDirectories'] as List).cast<String>(),
-      deniedDirectories: (json['deniedDirectories'] as List).cast<String>(),
+      allTools: allTools,
+      categories: allTools ? ToolCategory.values : categories,
+      allowedDirectories: directories(json['allowedDirectories'], const ['.']),
+      deniedDirectories: directories(json['deniedDirectories'], const []),
     );
   }
 
   Map<String, dynamic> toJson() => {
     'allTools': allTools,
-    'toolIds': toolIds,
+    'categories': [
+      for (final category in ToolCategory.values)
+        if (categories.contains(category)) category.id,
+    ],
     'allowedDirectories': allowedDirectories,
     'deniedDirectories': deniedDirectories,
   };
 
-  bool permitsTool(String id) => allTools || toolIds.contains(id);
+  bool permits(ToolCategory category) =>
+      allTools || categories.contains(category);
 
   bool _within(String parent, String path, bool caseSensitive) {
     if (!caseSensitive) {

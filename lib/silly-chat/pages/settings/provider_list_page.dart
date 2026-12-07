@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../notifiers/provider_notifier.dart';
+import '../../widgets/provider_logo.dart';
 import 'provider_detail_page.dart';
 import 'provider_editor_dialog.dart';
 
@@ -63,6 +64,7 @@ class ProviderListPage extends ConsumerWidget {
                       child: ListTile(
                         key: ValueKey('provider-${entry.id}'),
                         isThreeLine: true,
+                        leading: ProviderLogo(providerId: entry.id),
                         title: Text(entry.name),
                         subtitle: Text(
                           '${entry.hasKey ? '已配置 Key' : '未配置 Key'} · ${entry.models.length} 个模型\n${entry.issue ?? entry.profile.baseUrl}',

@@ -39,10 +39,10 @@ class CharacterRepository extends EntityRepository<Character> {
   }
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
-  Set<int> get supportedVersions => const {1, 2, 3, 4, 5};
+  Set<int> get supportedVersions => const {1, 2, 3, 4, 5, 6};
 
   @override
   Character decode(Map<String, dynamic> json) =>
@@ -61,11 +61,12 @@ class CharacterRepository extends EntityRepository<Character> {
         }),
         4 => _decodeCurrent({...json, 'usage': 'regular'}),
         5 => _decodeCurrent(json),
+        6 => _decodeCurrent(json),
         _ => throw FormatException('不支持的角色版本: ${json['schemaVersion']}'),
       };
 
   Character _decodeCurrent(Map<String, dynamic> json) {
-    if (json['schemaVersion'] == 5 &&
+    if ((json['schemaVersion'] as int) >= 5 &&
         json['kind'] == 'roleplay' &&
         json['usage'] is! String) {
       throw const FormatException('角色缺少用途');

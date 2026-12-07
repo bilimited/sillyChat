@@ -20,6 +20,28 @@
         {"id": "gpt-4.1", "supportsImages": true, "supportsTools": true, "supportsReasoning": false, "contextWindow": 1047576, "maxOutputTokens": 32768},
         {"id": "gpt-6-astra", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1050000, "maxOutputTokens": 128000, "reasoningEfforts": ["low", "medium", "high", "xhigh", "max"]}
       ]
+    },
+    {
+      "id": "builtin_zhipu",
+      "name": "智谱 AI",
+      "adapterType": "zhipu",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "models": [
+        {"id": "glm-5.4", "name": "GLM-5.4", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 131072, "reasoningEfforts": ["low", "high", "max"]},
+        {"id": "glm-5.3", "name": "GLM-5.3", "supportsImages": false, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 131072, "reasoningEfforts": ["low", "high", "max"]},
+        {"id": "glm-5.3-flash", "name": "GLM-5.3-Flash", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 131072, "reasoningEfforts": ["low", "high", "max"]}
+      ]
+    },
+    {
+      "id": "builtin_minimax",
+      "name": "MiniMax",
+      "adapterType": "minimax",
+      "baseUrl": "https://api.minimax.cn/v1",
+      "models": [
+        {"id": "MiniMax-M4", "name": "MiniMax-M4", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 262144, "reasoningEfforts": ["low", "medium", "high", "xhigh", "max"]},
+        {"id": "MiniMax-M3.1-Flash", "name": "MiniMax-M3.1-Flash", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 524288, "reasoningEfforts": ["low", "medium", "high", "xhigh", "max"]},
+        {"id": "MiniMax-M3", "name": "MiniMax-M3", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000}
+      ]
     }
   ]
 }

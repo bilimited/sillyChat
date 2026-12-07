@@ -6,12 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/chat_message.dart';
 import '../api/chat_request.dart';
 import '../models/character.dart';
+import '../models/tool_category.dart';
 import '../models/tool_permissions.dart';
 import '../models/workspace_file.dart';
 import '../models/workspace_path.dart';
 import '../notifiers/character_notifier.dart';
 import '../notifiers/workspace_notifier.dart';
 import '../repositories/workspace_repository.dart';
+import 'tool_context.dart';
 import 'workspace_tool_definitions.dart';
 
 final workspaceToolsProvider = Provider<WorkspaceTools>(WorkspaceTools.new);
@@ -47,9 +49,7 @@ class WorkspaceTools {
       final permissions = _permissions(characterId);
       return List.unmodifiable(
         WorkspaceToolDefinitions.all.where(
-          (tool) => permissions.permitsTool(
-            WorkspaceToolDefinitions.idForName(tool.name),
-          ),
+          (tool) => permissions.permits(ToolCategory.workspace),
         ),
       );
     } on _ToolDenied {
@@ -65,7 +65,7 @@ class WorkspaceTools {
   Future<Map<String, dynamic>> executeCall(
     String characterId,
     ToolCallPart call, {
-    bool Function()? isCancelled,
+    required ToolCallContext context,
   }) async {
     if (!call.isComplete || call.arguments.length > 4 * 1024 * 1024) {
       return _error('invalid_arguments', '工具参数未完成或过大');
@@ -73,12 +73,7 @@ class WorkspaceTools {
     try {
       final arguments = jsonDecode(call.arguments);
       if (arguments is! Map<String, dynamic>) throw const FormatException();
-      return await execute(
-        characterId,
-        call.name,
-        arguments,
-        isCancelled: isCancelled,
-      );
+      return await execute(characterId, call.name, arguments, context: context);
     } on FormatException {
       return _error('invalid_arguments', '工具参数必须是 JSON 对象');
     }
@@ -88,7 +83,7 @@ class WorkspaceTools {
     String characterId,
     String name,
     Map<String, dynamic> arguments, {
-    bool Function()? isCancelled,
+    required ToolCallContext context,
   }) async {
     try {
       // 冻结输入，异步等待期间调用方也不能替换路径或内容。
@@ -98,7 +93,8 @@ class WorkspaceTools {
       if (!WorkspaceToolDefinitions.labels.containsKey(name)) {
         return _error('unknown_tool', '未知文件工具');
       }
-      if (!_permissions(characterId).permitsTool(name)) throw _ToolDenied();
+      if (!_permissions(characterId).permits(ToolCategory.workspace))
+        throw _ToolDenied();
       final keys = switch (name) {
         'workspace_list' || 'workspace_read' => {'path', 'offset', 'limit'},
         'workspace_write' => {'path', 'text', 'expectedRevision'},
@@ -130,9 +126,9 @@ class WorkspaceTools {
               ? [path('source'), path('destination')]
               : [path('path')];
       void authorize() {
-        if (isCancelled?.call() == true) throw _ToolCancelled();
+        if (context.isCancelled?.call() == true) throw _ToolCancelled();
         final permissions = _permissions(characterId);
-        if (!permissions.permitsTool(name)) throw _ToolDenied();
+        if (!permissions.permits(ToolCategory.workspace)) throw _ToolDenied();
         for (final path in paths) {
           final allowed = switch (name) {
             'workspace_list' => permissions.canList(

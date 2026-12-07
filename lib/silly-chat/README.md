@@ -156,6 +156,8 @@ final output = await tools.executeCall(assistantId, completeToolCall);
 
 `providersProvider` 是服务商模块唯一可修改状态。`ProviderEntry` 是从定义、密钥可用状态、模型缓存派生的视图，不持久化第二份索引。`ProviderProfileRepository` 合并预装与自定义定义，并分别报告损坏实体。旧 v1 占位文件缺少协议和地址，明确报错并保留原文件，不猜测迁移；设置 v1 保留主题并补齐空的模型用途和默认网络参数，下次保存为当前版本。
 
+服务商 Logo 由 `widgets/provider_logo.dart` 按固定路径约定引用：`assets/provider_logos/<服务商 ID>.png`，内置 ID 去掉 `builtin_` 前缀即为文件名（如 `builtin_zhipu` → `zhipu.png`）。新增预装服务商时只需按此规则放入同名 PNG，无需修改配置或页面；自定义服务商或缺少资源时显示占位图标，不报错。图片为 256×256 白底圆角方形，明暗主题共用同一份资源。
+
 `CredentialStore` 使用 [flutter_secure_storage 9.2.4](https://pub.dev/packages/flutter_secure_storage/versions/9.2.4)，独立命名空间，逐项读取/写入/删除，不使用 Windows 不支持的批量接口。Android 使用加密偏好存储并排除凭据文件的系统备份，Windows 使用插件的系统保护实现；不提供明文降级。保存操作等待完成，失败保留编辑内容并明确提示。服务商 JSON 与密钥不是多文件事务：部分提交会重读并显示真实状态，自定义服务商对话框提前分配稳定 ID，重试不会另建副本。
 
 模型刷新结果带时间，保存在应用临时目录的 `SillyChatNext/cache/provider_models/<id>.json`，与用户数据分开；缓存不包含 Key，绑定地址和适配器类型。刷新成功后保存，失败保留原缓存。有效模型按 ID 合并基础目录和远端非空字段；自定义端点不会继承同名官方模型的能力。未知能力保持 null；自定义服务商可手动添加模型 ID，该 ID 属于用户数据而非缓存。刷新列表不自动清除已有用途引用。

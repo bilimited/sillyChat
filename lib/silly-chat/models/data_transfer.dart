@@ -5,9 +5,10 @@ enum DataCategory {
   groups('群聊', ['groups']),
   lorebooks('世界书', ['lorebooks']),
   conversations('会话', ['conversations']),
-  settings('设置（含预设、服务商和 ComfyUI）', [
+  settings('设置（含预设、快捷指令、服务商和 ComfyUI）', [
     'settings',
     'presets',
+    'shortcuts',
     'providers',
     'comfy_workflows',
   ]);

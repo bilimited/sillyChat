@@ -16,6 +16,7 @@ class MessageContent extends StatelessWidget {
     this.style,
     this.onTap,
     this.onTapLink,
+    this.onAddShortcut,
     this.conversationId,
     this.onReferenceImage,
   });
@@ -24,6 +25,7 @@ class MessageContent extends StatelessWidget {
   final TextStyle? style;
   final VoidCallback? onTap;
   final ValueChanged<String>? onTapLink;
+  final ValueChanged<String>? onAddShortcut;
   final String? conversationId;
   final ValueChanged<String>? onReferenceImage;
 
@@ -32,6 +34,7 @@ class MessageContent extends StatelessWidget {
     style: style,
     onTap: onTap,
     onTapLink: onTapLink,
+    onAddShortcut: onAddShortcut,
   );
   Widget _reasoning(BuildContext context, String text) =>
       text.isEmpty

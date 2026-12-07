@@ -137,6 +137,7 @@ flutter:
   assets:
     - lib/silly-chat/config/
     - assets/
+    - assets/provider_logos/
     - assets/webview/
     - assets/webview/relation_map/
 

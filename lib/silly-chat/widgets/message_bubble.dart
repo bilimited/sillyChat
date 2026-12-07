@@ -20,6 +20,7 @@ class MessageBubble extends StatelessWidget {
     this.selected = false,
     this.toolbar,
     this.onTapLink,
+    this.onAddShortcut,
     this.child,
     this.conversationId,
     this.onReferenceImage,
@@ -33,6 +34,7 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback onSelect;
   final Widget? toolbar;
   final ValueChanged<String>? onTapLink;
+  final ValueChanged<String>? onAddShortcut;
   final Widget? child;
   final String? conversationId;
   final ValueChanged<String>? onReferenceImage;
@@ -182,6 +184,7 @@ class MessageBubble extends StatelessWidget {
                                                 : colors.onSurface,
                                       ),
                                       onTapLink: onTapLink,
+                                      onAddShortcut: onAddShortcut,
                                     ),
                                   if (message.parts.isEmpty &&
                                       message.state == MessageState.incomplete)
