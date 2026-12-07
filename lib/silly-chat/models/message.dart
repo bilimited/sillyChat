@@ -14,6 +14,9 @@ sealed class MessageSender {
       };
 
   Map<String, dynamic> toJson();
+
+  /// 是否为同一业务身份，用于把同角色的多个消息视为同一组版本。
+  bool sameIdentity(MessageSender other);
 }
 
 final class UserSender extends MessageSender {
@@ -23,6 +26,10 @@ final class UserSender extends MessageSender {
 
   @override
   Map<String, dynamic> toJson() => {'type': 'user', 'userId': userId};
+
+  @override
+  bool sameIdentity(MessageSender other) =>
+      other is UserSender && other.userId == userId;
 }
 
 final class CharacterSender extends MessageSender {
@@ -34,6 +41,10 @@ final class CharacterSender extends MessageSender {
     'type': 'character',
     'characterId': characterId,
   };
+
+  @override
+  bool sameIdentity(MessageSender other) =>
+      other is CharacterSender && other.characterId == characterId;
 }
 
 enum MessageState { complete, incomplete }

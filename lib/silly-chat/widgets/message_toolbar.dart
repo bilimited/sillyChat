@@ -9,6 +9,7 @@ class MessageToolbar extends StatelessWidget {
     this.onEdit,
     this.busy = false,
     this.onRetry,
+    this.versionSwitcher,
   });
 
   final VoidCallback onCopy;
@@ -16,6 +17,9 @@ class MessageToolbar extends StatelessWidget {
   final VoidCallback? onRewind;
   final bool busy;
   final VoidCallback? onRetry;
+
+  /// 位于操作按钮之前的附加控件，用于切换同角色的消息版本。
+  final Widget? versionSwitcher;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +46,15 @@ class MessageToolbar extends StatelessWidget {
         child: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (versionSwitcher != null) ...[
+              versionSwitcher!,
+              Container(
+                width: 1,
+                height: 20,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                color: colors.outlineVariant,
+              ),
+            ],
             action('复制消息', Icons.copy_outlined, onCopy),
             if (onEdit != null) action('编辑消息', Icons.edit_outlined, onEdit),
             if (onRewind != null)

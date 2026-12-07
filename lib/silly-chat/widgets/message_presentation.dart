@@ -43,7 +43,9 @@ class MessagePresentation {
       },
       character: resolved,
       side:
-          (sender is UserSender && localSender is UserSender) ||
+          (sender is UserSender &&
+                      localSender is UserSender &&
+                      localSender.userId == UserSender.selfId) ||
                   sameMessageSender(sender, localSender)
               ? MessageSide.outgoing
               : MessageSide.incoming,
@@ -69,11 +71,5 @@ class MessagePresentation {
   final bool grouped;
 }
 
-bool sameMessageSender(
-  MessageSender first,
-  MessageSender second,
-) => switch (first) {
-  UserSender(:final userId) => second is UserSender && userId == second.userId,
-  CharacterSender(:final characterId) =>
-    second is CharacterSender && characterId == second.characterId,
-};
+bool sameMessageSender(MessageSender first, MessageSender second) =>
+    first.sameIdentity(second);

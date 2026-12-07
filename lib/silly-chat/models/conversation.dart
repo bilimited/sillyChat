@@ -11,6 +11,7 @@ sealed class Conversation extends NamedEntity {
   Conversation({
     required super.id,
     required super.name,
+    required this.userCharacterId,
     required DateTime createdAt,
     required DateTime updatedAt,
     Iterable<Message> messages = const [],
@@ -21,12 +22,24 @@ sealed class Conversation extends NamedEntity {
        history = history ?? MessageHistory.linear(messages),
        lorebookIds = immutableIds(lorebookIds) {
     if (id.trim().isEmpty) throw const FormatException('会话 ID 不能为空');
+    if (userCharacterId.trim().isEmpty ||
+        userCharacterId == UserSender.selfId) {
+      throw const FormatException('会话必须绑定一个用户角色');
+    }
+    for (final node in this.history.nodes.values) {
+      if (node.sender case UserSender(:final userId)) {
+        if (userId != userCharacterId) {
+          throw const FormatException('会话不能包含其他用户角色的消息');
+        }
+      }
+    }
     if (history != null && messages.isNotEmpty) {
       throw ArgumentError('不能同时传入线性初始消息和树状历史');
     }
   }
 
   final DateTime createdAt;
+  final String userCharacterId;
   final DateTime updatedAt;
   final MessageHistory history;
 
@@ -64,6 +77,7 @@ sealed class Conversation extends NamedEntity {
       'direct' => DirectConversation(
         id: json['id'] as String,
         name: json['name'] as String,
+        userCharacterId: json['userCharacterId'] as String,
         createdAt: createdAt,
         updatedAt: updatedAt,
         history: history,
@@ -73,6 +87,7 @@ sealed class Conversation extends NamedEntity {
       'group' => GroupConversation(
         id: json['id'] as String,
         name: json['name'] as String,
+        userCharacterId: json['userCharacterId'] as String,
         createdAt: createdAt,
         updatedAt: updatedAt,
         history: history,
@@ -86,6 +101,7 @@ sealed class Conversation extends NamedEntity {
   @override
   Map<String, dynamic> toJson() => {
     ...super.toJson(),
+    'userCharacterId': userCharacterId,
     'mode': mode.name,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
@@ -99,6 +115,7 @@ final class DirectConversation extends Conversation {
   DirectConversation({
     required super.id,
     required super.name,
+    required super.userCharacterId,
     required super.createdAt,
     required super.updatedAt,
     super.messages,
@@ -129,6 +146,7 @@ final class DirectConversation extends Conversation {
   }) => DirectConversation(
     id: id,
     name: name ?? this.name,
+    userCharacterId: userCharacterId,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     history: history ?? this.history,
@@ -147,6 +165,7 @@ final class GroupConversation extends Conversation {
   GroupConversation({
     required super.id,
     required super.name,
+    required super.userCharacterId,
     required super.createdAt,
     required super.updatedAt,
     super.messages,
@@ -186,6 +205,7 @@ final class GroupConversation extends Conversation {
   }) => GroupConversation(
     id: id,
     name: name ?? this.name,
+    userCharacterId: userCharacterId,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     history: history ?? this.history,
@@ -203,6 +223,7 @@ final class ConversationSummary extends NamedEntity {
     required super.id,
     required super.name,
     required this.mode,
+    required this.userCharacterId,
     this.groupId,
     required Iterable<String> characterIds,
     required this.updatedAt,
@@ -213,10 +234,13 @@ final class ConversationSummary extends NamedEntity {
 
   factory ConversationSummary.fromJson(Map<String, dynamic> json) {
     final id = json['id'] as String;
+    final userCharacterId = json['userCharacterId'] as String;
     final mode = ConversationMode.values.byName(json['mode'] as String);
     final ids = (json['characterIds'] as List).cast<String>();
     final count = json['messageCount'] as int;
     if (id.trim().isEmpty ||
+        userCharacterId.trim().isEmpty ||
+        userCharacterId == UserSender.selfId ||
         count < 0 ||
         ids.any((id) => id.trim().isEmpty) ||
         ids.toSet().length != ids.length ||
@@ -232,6 +256,7 @@ final class ConversationSummary extends NamedEntity {
       id: id,
       name: json['name'] as String,
       mode: mode,
+      userCharacterId: userCharacterId,
       groupId: json['groupId'] as String?,
       characterIds: ids,
       updatedAt: DateTime.parse(json['updatedAt'] as String).toUtc(),
@@ -243,6 +268,7 @@ final class ConversationSummary extends NamedEntity {
 
   ConversationSummary.fromConversation(Conversation conversation)
     : mode = conversation.mode,
+      userCharacterId = conversation.userCharacterId,
       characterIds = List.unmodifiable(conversation.characterIds),
       groupId = conversation is GroupConversation ? conversation.groupId : null,
       updatedAt = conversation.updatedAt,
@@ -257,6 +283,7 @@ final class ConversationSummary extends NamedEntity {
       super(id: conversation.id, name: conversation.name);
 
   final ConversationMode mode;
+  final String userCharacterId;
   final String? groupId;
   final List<String> characterIds;
   final DateTime updatedAt;
@@ -272,6 +299,7 @@ final class ConversationSummary extends NamedEntity {
   Map<String, dynamic> toJson() => {
     ...super.toJson(),
     'mode': mode.name,
+    'userCharacterId': userCharacterId,
     if (groupId != null) 'groupId': groupId,
     'characterIds': characterIds,
     'updatedAt': updatedAt.toIso8601String(),

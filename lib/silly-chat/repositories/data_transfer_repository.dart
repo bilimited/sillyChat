@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/attachment.dart';
+import '../models/character.dart';
+import '../models/conversation.dart';
 import '../models/file_reference.dart';
 import '../models/data_transfer.dart';
 import '../models/preset.dart';
@@ -323,6 +325,7 @@ class DataTransferRepository {
           'characterId' ||
           'targetCharacterId' ||
           'userId' ||
+          'userCharacterId' ||
           'activeUserCharacterId' => 'characters',
           'groupId' => 'groups',
           'providerId' => 'providers',
@@ -389,7 +392,7 @@ class DataTransferRepository {
       final id = p.basenameWithoutExtension(path);
       JsonFileStore.validateSegment(id);
       final collection = parts.first;
-      final repository = repositories[collection];
+      var repository = repositories[collection];
       Map<String, dynamic>? json;
       if (repository != null && parts.length == 2) {
         json = await store.read(
@@ -397,8 +400,44 @@ class DataTransferRepository {
           id,
           supportedVersions: repository.supportedVersions,
         );
+        if (repository is ConversationRepository &&
+            (json!['schemaVersion'] as int) < 12) {
+          final users =
+              (await CharacterRepository(store).list()).items
+                  .whereType<RoleplayCharacter>()
+                  .where((c) => c.isUser)
+                  .toList();
+          final legacyUserId =
+              (await SettingsRepository(store).load()).activeUserCharacterId ??
+              (users.length == 1 ? users.single.id : null);
+          repository = ConversationRepository(
+            store,
+            cacheStore: store,
+            legacyUserCharacterId: legacyUserId,
+          );
+        }
         final entity = repository.decode(json!);
         if (entity.id != id) throw FormatException('文件名与 ID 不一致：$path');
+        if (entity is Conversation) {
+          final user = await CharacterRepository(
+            store,
+          ).get(entity.userCharacterId);
+          if (user != null && !user.isUser)
+            throw FormatException('会话绑定的身份不是用户角色：$path');
+        }
+        if (repository is ConversationRepository &&
+            json['schemaVersion'] != repository.schemaVersion) {
+          json = {
+            ...entity.toJson(),
+            'schemaVersion': repository.schemaVersion,
+          };
+          await store.write(
+            collection,
+            id,
+            json,
+            schemaVersion: repository.schemaVersion,
+          );
+        }
       } else if (collection == 'settings' && parts.length == 2) {
         if (id == 'app') {
           await SettingsRepository(store).load();

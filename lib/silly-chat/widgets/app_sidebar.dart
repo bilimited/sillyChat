@@ -12,20 +12,20 @@ class AppSidebar extends StatelessWidget {
     required this.onOpenCharacters,
     this.history,
     this.onOpenGroups,
-    this.onOpenSettings,
     this.onOpenLorebooks,
     this.onOpenWorkspace,
-    this.userRoleButton,
+    this.accountButton,
   });
 
   final VoidCallback onNewChat;
   final VoidCallback onOpenCharacters;
   final Widget? history;
   final VoidCallback? onOpenGroups;
-  final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenLorebooks;
   final VoidCallback? onOpenWorkspace;
-  final Widget? userRoleButton;
+
+  /// 底部右侧的当前身份入口，同时作为设置入口。
+  final Widget? accountButton;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +42,7 @@ class AppSidebar extends StatelessWidget {
                   24,
                   compact ? 8 : 20,
                   12,
-                  compact ? 8 : 16,
+                  compact ? 4 : 8,
                 ),
                 child: Row(
                   children: [
@@ -62,19 +62,7 @@ class AppSidebar extends StatelessWidget {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: FilledButton.tonalIcon(
-                  key: const ValueKey('new-chat'),
-                  onPressed: onNewChat,
-                  icon: const Icon(Icons.add_comment_outlined),
-                  label: const Text('新聊天'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(12, compact ? 8 : 12, 12, 0),
+                padding: EdgeInsets.fromLTRB(12, compact ? 4 : 8, 12, 0),
                 child: ListTileTheme(
                   data: ListTileThemeData(minTileHeight: compact ? 48 : null),
                   child: Column(
@@ -136,24 +124,32 @@ class AppSidebar extends StatelessWidget {
                       ),
                 ),
               ),
-              const Divider(height: 1),
-              Row(
-                children: [
-                  Expanded(
-                    child: ListTile(
-                      key: const ValueKey('open-settings'),
-                      enabled: onOpenSettings != null,
-                      onTap: onOpenSettings,
-                      leading: const Icon(Icons.settings_outlined),
-                      title: const Text('设置'),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  compact ? 6 : 8,
+                  8,
+                  compact ? 6 : 8,
+                ),
+                child: Row(
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('new-chat'),
+                      onPressed: onNewChat,
+                      icon: const Icon(Icons.add_comment_outlined, size: 20),
+                      label: const Text('新聊天'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: Size(0, compact ? 48 : 48),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(horizontal: 36),
+                      ),
                     ),
-                  ),
-                  if (userRoleButton != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 16),
-                      child: userRoleButton!,
-                    ),
-                ],
+                    if (accountButton != null) ...[
+                      const Spacer(),
+                      accountButton!,
+                    ],
+                  ],
+                ),
               ),
             ],
           ),

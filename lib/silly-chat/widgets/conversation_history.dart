@@ -253,7 +253,7 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(conversationsProvider);
+    final state = ref.watch(visibleConversationsProvider);
     final characters = ref.watch(charactersProvider);
     final chatGroups = {
       for (final group

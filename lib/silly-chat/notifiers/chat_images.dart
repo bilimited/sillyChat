@@ -210,7 +210,7 @@ Conversation withImageDraftMessage(
   final message = Message(
     id: const Uuid().v4(),
     parentId: conversation.history.cursorNodeId,
-    sender: const UserSender(),
+    sender: UserSender(conversation.userCharacterId),
     content: text,
     createdAt: now,
     attachmentIds: ids,

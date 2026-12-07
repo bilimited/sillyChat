@@ -44,6 +44,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   late final List<CharacterRelation> _relations;
   late List<String> _lorebookIds;
   bool _saving = false;
+  bool _copying = false;
   bool _pickingAvatar = false;
   ImageDraft? _avatarDraft;
   String? _savedDraftId;
@@ -52,12 +53,27 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
 
   bool get _isRoleplay => widget.kind == CharacterKind.roleplay;
   bool get _isUser => widget.userRole || widget.character?.isUser == true;
+  bool get _busy => _saving || _copying || _pickingAvatar;
   String get _label =>
       _isUser
           ? '用户角色'
           : _isRoleplay
           ? '角色'
           : '助手';
+
+  ToolPermissions get _permissions =>
+      _isRoleplay
+          ? const ToolPermissions.none()
+          : ToolPermissions(
+            allTools: _allTools,
+            toolIds: _toolIds,
+            allowedDirectories: AssistantToolPermissionsFields.parseDirectories(
+              _allowedDirectories.text,
+            ),
+            deniedDirectories: AssistantToolPermissionsFields.parseDirectories(
+              _deniedDirectories.text,
+            ),
+          );
 
   @override
   void initState() {
@@ -150,7 +166,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _requestClose() async {
-    if (_saving || _pickingAvatar) return;
+    if (_busy) return;
     if (_dirty) {
       final discard = await showDialog<bool>(
         context: context,
@@ -176,7 +192,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _save() async {
-    if (_saving || _pickingAvatar || !_formKey.currentState!.validate()) return;
+    if (_busy || !_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     try {
@@ -190,21 +206,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       final avatarId =
           _removeAvatar ? null : draft?.attachment.id ?? original?.avatarId;
       final name = _name.text.trim();
-      final permissions =
-          _isRoleplay
-              ? const ToolPermissions.none()
-              : ToolPermissions(
-                allTools: _allTools,
-                toolIds: _toolIds,
-                allowedDirectories:
-                    AssistantToolPermissionsFields.parseDirectories(
-                      _allowedDirectories.text,
-                    ),
-                deniedDirectories:
-                    AssistantToolPermissionsFields.parseDirectories(
-                      _deniedDirectories.text,
-                    ),
-              );
+      final permissions = _permissions;
       late final Character saved;
       if (original != null) {
         saved =
@@ -257,7 +259,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _pickAvatar() async {
-    if (_saving || _pickingAvatar) return;
+    if (_busy) return;
     setState(() => _pickingAvatar = true);
     try {
       final drafts = await ref
@@ -296,6 +298,67 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     }
   }
 
+  /// 追加或递增“（复制）”后缀，避免复制副本时名称层层堆叠。
+  String _copiedName(String name) {
+    final match = RegExp(r'^(.*)（复制(\d*)）$').firstMatch(name);
+    if (match == null) return '$name（复制）';
+    final index = int.tryParse(match.group(2) ?? '') ?? 1;
+    return '${match.group(1)}（复制${index + 1}）';
+  }
+
+  /// 以当前编辑内容创建副本并转到副本，原角色保留上次保存的内容。
+  Future<void> _copyCharacter() async {
+    final original = widget.character;
+    if (original == null || _busy || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _copying = true);
+    try {
+      final notifier = ref.read(charactersProvider.notifier);
+      final draft = _avatarDraft;
+      if (draft != null) {
+        await (await ref.read(attachmentRepositoryProvider.future)).save(draft);
+      }
+      final avatarId =
+          _removeAvatar ? null : draft?.attachment.id ?? original.avatarId;
+      final name = _copiedName(_name.text.trim());
+      final copy =
+          original is RoleplayCharacter
+              ? await notifier.createRoleplay(
+                name,
+                usage: original.usage,
+                prompt: _prompt.text,
+                avatarId: avatarId,
+                brief: _brief.text,
+                relations: _relations,
+                lorebookIds: _lorebookIds,
+              )
+              : await notifier.createAssistant(
+                name,
+                prompt: _prompt.text,
+                avatarId: avatarId,
+                lorebookIds: _lorebookIds,
+                toolPermissions: _permissions,
+              );
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder:
+              (_) => CharacterEditorPage(
+                kind: widget.kind,
+                character: copy,
+                userRole: widget.userRole,
+              ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _copying = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('复制失败，请重试')));
+    }
+  }
+
   Future<void> _editRelation(List<Character> characters, [int? index]) async {
     final relation = await showDialog<CharacterRelation>(
       context: context,
@@ -318,23 +381,139 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
     });
   }
 
+  static const double _avatarRadius = 68;
+
+  bool get _hasAvatar =>
+      _avatarDraft != null ||
+      (!_removeAvatar && widget.character?.avatarId != null);
+
+  void _clearAvatar() {
+    if (_busy || !_hasAvatar) return;
+    setState(() {
+      _avatarDraft = null;
+      _removeAvatar = true;
+    });
+  }
+
+  Widget _buildAvatarEditor(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final preview =
+        _avatarDraft != null
+            ? Image.memory(
+              _avatarDraft!.bytes,
+              key: const ValueKey('avatar-preview'),
+              width: _avatarRadius * 2,
+              height: _avatarRadius * 2,
+              fit: BoxFit.cover,
+              cacheWidth: (_avatarRadius * 4).round(),
+              gaplessPlayback: true,
+            )
+            : CharacterAvatar(
+              character: widget.character,
+              kind: widget.kind,
+              radius: _avatarRadius,
+              clearAvatar: _removeAvatar,
+            );
+    return Semantics(
+      label: _hasAvatar ? '更换头像' : '选择头像',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ClipOval(
+            child: SizedBox.square(
+              dimension: _avatarRadius * 2,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  preview,
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: const ValueKey('pick-avatar'),
+                      customBorder: const CircleBorder(),
+                      onTap: _busy ? null : _pickAvatar,
+                      onLongPress: _busy || !_hasAvatar ? null : _clearAvatar,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_pickingAvatar)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.scrim.withValues(alpha: 0.4),
+                  shape: BoxShape.circle,
+                ),
+                child: const Center(
+                  child: SizedBox.square(
+                    dimension: 28,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: _busy ? 0.4 : 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.surface, width: 3),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.photo_camera_rounded,
+                      size: 20,
+                      color: colors.onPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final characters = ref.watch(charactersProvider).asData?.value.items;
     final candidates = characters ?? <Character>[];
     return PopScope(
-      canPop: _allowPop || (!_dirty && !_saving && !_pickingAvatar),
+      canPop: _allowPop || (!_dirty && !_busy),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _requestClose();
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: BackButton(onPressed: _saving ? null : _requestClose),
+          leading: BackButton(onPressed: _busy ? null : _requestClose),
           title: Text('${widget.character == null ? '新建' : '编辑'}$_label'),
           actions: [
+            if (widget.character != null && !_isUser)
+              IconButton(
+                key: const ValueKey('copy-character'),
+                tooltip: '复制$_label',
+                visualDensity: VisualDensity.compact,
+                onPressed: _busy ? null : _copyCharacter,
+                icon:
+                    _copying
+                        ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                        : const Icon(Icons.copy_rounded),
+              ),
             TextButton.icon(
               key: const ValueKey('save-character'),
-              onPressed: _saving || _pickingAvatar ? null : _save,
+              onPressed: _busy ? null : _save,
               icon:
                   _saving
                       ? const SizedBox.square(
@@ -359,73 +538,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                   key: const ValueKey('character-editor-form'),
                   padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
                   children: [
-                    Row(
-                      children: [
-                        if (_avatarDraft != null)
-                          ClipOval(
-                            child: Image.memory(
-                              _avatarDraft!.bytes,
-                              width: 72,
-                              height: 72,
-                              fit: BoxFit.cover,
-                              cacheWidth: 144,
-                            ),
-                          )
-                        else
-                          CharacterAvatar(
-                            character: widget.character,
-                            kind: widget.kind,
-                            radius: 36,
-                            clearAvatar: _removeAvatar,
-                          ),
-                        const SizedBox(width: 20),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _label,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _isUser
-                                    ? '设定你在聊天中使用的身份。'
-                                    : _isRoleplay
-                                    ? '记录人物设定，让角色更鲜明。'
-                                    : '用提示词定义助手的工作方式。',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton.icon(
-                          key: const ValueKey('pick-avatar'),
-                          onPressed:
-                              _saving || _pickingAvatar ? null : _pickAvatar,
-                          icon: const Icon(Icons.crop),
-                          label: Text(_pickingAvatar ? '正在读取…' : '选择并裁剪头像'),
-                        ),
-                        if (_avatarDraft != null ||
-                            (!_removeAvatar &&
-                                widget.character?.avatarId != null))
-                          TextButton(
-                            onPressed:
-                                _saving || _pickingAvatar
-                                    ? null
-                                    : () => setState(() {
-                                      _avatarDraft = null;
-                                      _removeAvatar = true;
-                                    }),
-                            child: const Text('移除头像'),
-                          ),
-                      ],
-                    ),
+                    Center(child: _buildAvatarEditor(context)),
                     if (!_removeAvatar &&
                         _avatarDraft == null &&
                         widget.character?.avatarId != null)
@@ -438,7 +551,18 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                             )),
                           );
                           return file.hasError
-                              ? const Text('头像缺失或损坏，请重新选择')
+                              ? Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text(
+                                  '头像缺失或损坏，请重新选择',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              )
                               : const SizedBox.shrink();
                         },
                       ),
@@ -446,7 +570,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                     TextFormField(
                       key: const ValueKey('character-name'),
                       controller: _name,
-                      enabled: !_saving,
+                      enabled: !_busy,
                       textInputAction: TextInputAction.next,
                       decoration: InputDecoration(
                         labelText: '名称',
@@ -463,7 +587,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                       TextFormField(
                         key: const ValueKey('character-brief'),
                         controller: _brief,
-                        enabled: !_saving,
+                        enabled: !_busy,
                         minLines: 2,
                         maxLines: 4,
                         decoration: const InputDecoration(
@@ -477,7 +601,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                       TextFormField(
                         key: const ValueKey('character-prompt'),
                         controller: _prompt,
-                        enabled: !_saving,
+                        enabled: !_busy,
                         minLines: 6,
                         maxLines: 16,
                         decoration: InputDecoration(
@@ -503,7 +627,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
                           toolIds: _toolIds,
                           allowedDirectories: _allowedDirectories,
                           deniedDirectories: _deniedDirectories,
-                          enabled: !_saving && !_pickingAvatar,
+                          enabled: !_busy,
                           onAllToolsChanged:
                               (value) => setState(() => _allTools = value),
                           onToolChanged:

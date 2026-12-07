@@ -15,6 +15,7 @@ import '../../models/conversation.dart';
 import '../../models/chat_group.dart';
 import '../../notifiers/chat_group_notifier.dart';
 import '../../models/message.dart';
+import '../../models/message_history.dart';
 import '../../models/lorebook.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../notifiers/lorebook_context.dart';
@@ -32,6 +33,7 @@ import '../../widgets/input_autocomplete.dart';
 import '../../widgets/message_bubble.dart';
 import '../../widgets/message_presentation.dart';
 import '../../widgets/message_toolbar.dart';
+import '../../widgets/message_version_switcher.dart';
 import '../../widgets/conversation_index_warning.dart';
 import 'message_editor_page.dart';
 import 'chat_context_page.dart';
@@ -111,6 +113,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     Character? character,
     ChatGroup? group, {
     Iterable<String> lorebookIds = const [],
+    String? userCharacterId,
   }) {
     if (_conversationId case final id?) return Future.value(id);
     return _creatingConversation ??= _createConversation(
@@ -118,6 +121,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       character,
       group,
       lorebookIds: lorebookIds,
+      userCharacterId:
+          userCharacterId ??
+          container.read(activeUserCharacterProvider).requireValue.id,
     ).whenComplete(() {
       _creatingConversation = null;
     });
@@ -128,6 +134,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     Character? character,
     ChatGroup? group, {
     Iterable<String> lorebookIds = const [],
+    required String userCharacterId,
   }) async {
     final conversations = container.read(conversationsProvider.notifier);
     final conversation =
@@ -135,11 +142,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             ? await conversations.createGroup(
               group.name,
               groupId: group.id,
+              userCharacterId: userCharacterId,
               lorebookIds: lorebookIds,
             )
             : await conversations.createDirect(
               character!.name,
               characterId: character.id,
+              userCharacterId: userCharacterId,
               lorebookIds: lorebookIds,
             );
     if (mounted) {
@@ -218,6 +227,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // 操作可以在页面离开后继续，不在异步间隙后访问 WidgetRef。
     final container = ProviderScope.containerOf(context, listen: false);
     var id = _conversationId;
+    final userId = container.read(activeUserCharacterProvider).requireValue.id;
     if (id == null && character == null && group == null) return;
     setState(() {
       _sending = true;
@@ -229,6 +239,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               ? group != null
                   ? GroupConversation(
                     id: 'pending-conversation',
+                    userCharacterId: userId,
                     name: group.name,
                     groupId: group.id,
                     createdAt: DateTime.now(),
@@ -236,6 +247,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   )
                   : DirectConversation(
                     id: 'pending-conversation',
+                    userCharacterId: userId,
                     name: character!.name,
                     characterId: character.id,
                     createdAt: DateTime.now(),
@@ -257,7 +269,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               );
       if (!approval.allowed) return;
       if (id == null) {
-        id = await _ensureConversation(container, character, group);
+        id = await _ensureConversation(
+          container,
+          character,
+          group,
+          userCharacterId: userId,
+        );
       }
       final chat = container.read(chatProvider(id).notifier);
       if (current is GroupConversation) {
@@ -505,19 +522,28 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return confirmed == true;
   }
 
-  Future<void> _changeMessage(
+  Future<bool> _changeMessage(
     Future<void> Function(ChatNotifier) action,
   ) async {
     final id = _conversationId;
-    if (id == null || _changingMessage) return;
+    if (id == null || _changingMessage) return false;
     final notifier = ref.read(chatProvider(id).notifier);
     setState(() => _changingMessage = true);
     try {
       await action(notifier);
+      return true;
     } catch (_) {
       _notice('操作失败，请重试');
+      return false;
     } finally {
       if (mounted) setState(() => _changingMessage = false);
+    }
+  }
+
+  /// 只移动指针；切换后保持选中，方便连续翻看其他版本。
+  Future<void> _switchVersion(Message message) async {
+    if (await _changeMessage((chat) => chat.moveTo(message.id)) && mounted) {
+      setState(() => _selectedMessageId = message.id);
     }
   }
 
@@ -588,9 +614,25 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     required bool canEdit,
     required bool canRetry,
     required bool generating,
+    MessageVersions? versions,
   }) {
     return MessageToolbar(
       busy: _changingMessage || _sending || generating,
+      versionSwitcher:
+          versions == null
+              ? null
+              : MessageVersionSwitcher(
+                index: versions.index,
+                count: versions.length,
+                onPrevious:
+                    versions.previous == null
+                        ? null
+                        : () => _switchVersion(versions.previous!),
+                onNext:
+                    versions.next == null
+                        ? null
+                        : () => _switchVersion(versions.next!),
+              ),
       onCopy: () => _copy(message),
       onEdit: canEdit && !_sideChat ? () => _edit(message) : null,
       onRewind:
@@ -794,6 +836,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             : _conversationId == null && character != null
             ? DirectConversation(
               id: 'context-preview',
+              userCharacterId:
+                  ref.read(activeUserCharacterProvider).requireValue.id,
               name: character.name,
               characterId: character.id,
               createdAt: now,
@@ -895,6 +939,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         book.id: book,
     };
     final conversation = snapshot?.asData?.value;
+    final activeUser = ref.watch(activeUserCharacterProvider);
+    final ownsConversation =
+        conversation == null ||
+        conversation.userCharacterId == activeUser.asData?.value.id;
     final groupId =
         conversation is GroupConversation
             ? conversation.groupId
@@ -911,11 +959,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             : widget.characterId ?? (isGroup ? null : builtInAssistant.id);
     final character = byId[characterId];
     final ready =
-        isGroup
+        activeUser.hasValue &&
+        !activeUser.hasError &&
+        ownsConversation &&
+        (isGroup
             ? group != null && (id == null || conversation != null)
             : id == null
             ? character != null
-            : conversation is DirectConversation;
+            : conversation is DirectConversation);
     final missing =
         characterId != null && character == null && !characters.isLoading;
     final sources = resolveLorebookSources(
@@ -932,7 +983,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final busy =
         _sending || _pickingImages || reply.running || _changingMessage;
     Widget body;
-    if (id != null && snapshot!.hasError) {
+    if (!ownsConversation) {
+      body = _unavailable('此会话属于其他身份，请切换身份后查看。');
+    } else if (id != null && snapshot!.hasError) {
       body = _unavailable('会话无法读取，原文件已保留。', onRetry: _reload);
     } else if (id != null && snapshot!.isLoading) {
       body = const Center(child: CircularProgressIndicator());
@@ -959,6 +1012,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       final lastUserIndex = messages.lastIndexWhere(
         (m) => m.sender is UserSender,
       );
+      // 只在最新的末条消息上比较版本；回溯到中途或生成中都不显示。
+      final versions =
+          _sideChat ||
+                  _sending ||
+                  reply.running ||
+                  messages.last.id != conversation.history.cursorNodeId
+              ? null
+              : conversation.history.versionsAt(messages.last.id);
       body = Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -986,7 +1047,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       sender is CharacterSender
                           ? byId[sender.characterId]
                           : byId[(sender as UserSender).userId],
-                  localSender: widget.localSender,
+                  localSender:
+                      widget.localSender is UserSender &&
+                              (widget.localSender as UserSender).userId ==
+                                  UserSender.selfId
+                          ? UserSender(conversation.userCharacterId)
+                          : widget.localSender,
                   bodyStyle: widget.messageBodyStyle,
                   showAvatar: widget.showMessageAvatars,
                   showName: widget.showMessageNames,
@@ -1020,6 +1086,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   canRetry:
                       index == messages.length - 1 && sender is CharacterSender,
                   generating: reply.running,
+                  versions: index == messages.length - 1 ? versions : null,
                 ),
               );
             },

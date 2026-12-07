@@ -25,7 +25,8 @@ class GroupListPage extends ConsumerWidget {
     ).push(MaterialPageRoute(builder: (_) => GroupEditorPage(group: group)));
     Future<void> chat(ChatGroup group) async {
       try {
-        final catalog = await ref.read(conversationsProvider.future);
+        await ref.read(conversationsProvider.future);
+        final catalog = ref.read(visibleConversationsProvider).requireValue;
         if (!context.mounted) return;
         // 摘要已按最近更新时间降序排列。
         final latest =

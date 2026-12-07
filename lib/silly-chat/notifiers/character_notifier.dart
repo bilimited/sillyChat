@@ -3,6 +3,8 @@ import 'package:uuid/uuid.dart';
 
 import 'entity_notifier.dart';
 import 'settings_notifier.dart';
+import 'chat_notifier.dart';
+import '../repositories/conversation_repository.dart';
 import '../repositories/entity_repository.dart';
 import '../models/character.dart';
 import '../models/tool_permissions.dart';
@@ -51,8 +53,8 @@ final roleplayCharactersProvider =
     });
 
 final userCharactersProvider =
-    Provider<AsyncValue<EntityCollection<RoleplayCharacter>>>(
-      (ref) => ref
+    Provider<AsyncValue<EntityCollection<RoleplayCharacter>>>((ref) {
+      return ref
           .watch(charactersProvider)
           .whenData(
             (collection) => EntityCollection(
@@ -61,9 +63,10 @@ final userCharactersProvider =
               ),
               collection.issues,
             ),
-          ),
-    );
+          );
+    });
 
+/// 当前身份从角色与设置状态派生，不维护第二份角色状态。
 final activeUserCharacterProvider = Provider<AsyncValue<RoleplayCharacter>>((
   ref,
 ) {
@@ -79,12 +82,45 @@ final activeUserCharacterProvider = Provider<AsyncValue<RoleplayCharacter>>((
             .whereType<RoleplayCharacter>()
             .where((c) => c.isUser && c.id == id)
             .firstOrNull;
-    if (character == null) throw StateError('当前用户角色不可用，请重新选择');
+    if (character == null) throw StateError('用户角色不可用');
     return character;
   });
 });
 
 class CharacterNotifier extends EntityNotifier<Character> {
+  final _deletingUsers = <String>{};
+
+  /// 会话创建与身份删除共用角色队列，防止删除后留下刚创建的孤立会话。
+  Future<void> createUserConversation(
+    String id,
+    Future<void> Function() create,
+  ) => mutateEntities((_) async {
+    await requireUser(id);
+    await create();
+  });
+
+  Future<RoleplayCharacter> requireUser(String id) async {
+    final collection = await future;
+    final user =
+        collection.items
+            .whereType<RoleplayCharacter>()
+            .where((c) => c.isUser && c.id == id)
+            .firstOrNull;
+    if (user == null || _deletingUsers.contains(id)) {
+      throw StateError('用户身份不存在或正在删除');
+    }
+    return user;
+  }
+
+  Future<void> selectUser(String id) => mutateEntities((repo) async {
+    await requireUser(id);
+    // 先固定旧会话的归属，再改变全局当前身份。
+    await (await ref.read(
+      conversationRepositoryProvider.future,
+    )).listSummaries();
+    await ref.read(settingsProvider.notifier).setActiveUserCharacter(id);
+  });
+
   @override
   Future<EntityCollection<Character>> build() async => _ensureUser(
     await super.build(),
@@ -137,27 +173,49 @@ class CharacterNotifier extends EntityNotifier<Character> {
     }
   }
 
-  Future<void> useUserCharacter(String id) => mutateEntities((repo) async {
-    if ((await repo.get(id))?.isUser != true) throw StateError('用户角色不存在');
-    await ref.read(settingsProvider.notifier).setActiveUserCharacter(id);
-  });
-
+  /// 删除身份前清理所属会话；最后一个身份不可删除。
   @override
   Future<void> delete(String id) => mutateEntities((repo) async {
-    final character = await repo.get(id);
-    if (character?.isUser == true) {
-      final others =
+    if ((await repo.get(id))?.isUser == true) {
+      final users =
           (await repo.list()).items
+              .whereType<RoleplayCharacter>()
               .where((c) => c.isUser && c.id != id)
               .toList();
-      if (others.isEmpty) throw StateError('至少需要保留一个用户角色');
-      final settings = await ref.read(settingsProvider.future);
-      if (settings.activeUserCharacterId == id) {
-        // 先持久化有效替代身份；删除失败时保留已成功的切换并报告失败。
-        await ref
-            .read(settingsProvider.notifier)
-            .setActiveUserCharacter(others.first.id);
+      if (users.isEmpty) throw StateError('至少需要保留一个用户身份');
+      _deletingUsers.add(id);
+      try {
+        final conversations = await ref.read(
+          conversationRepositoryProvider.future,
+        );
+        final catalog = await conversations.listSummaries();
+        final ids =
+            catalog.items
+                .where((c) => c.userCharacterId == id)
+                .map((c) => c.id)
+                .toSet();
+        for (final issue in catalog.issues) {
+          if ((await conversations.inspectIssue(issue.id)).userCharacterId ==
+              id) {
+            ids.add(issue.id);
+          }
+        }
+        for (final conversationId in ids) {
+          await ref
+              .read(chatProvider(conversationId).notifier)
+              .delete(stopGeneration: true);
+        }
+        final settings = await ref.read(settingsProvider.future);
+        if (settings.activeUserCharacterId == id) {
+          await ref
+              .read(settingsProvider.notifier)
+              .setActiveUserCharacter(users.first.id);
+        }
+        await repo.delete(id);
+      } finally {
+        _deletingUsers.remove(id);
       }
+      return;
     }
     await repo.delete(id);
   });

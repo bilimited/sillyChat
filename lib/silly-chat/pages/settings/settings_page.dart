@@ -2,10 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_config.dart';
 import '../../models/app_settings.dart';
+import '../../models/character.dart';
 import '../../models/provider_profile.dart';
 import '../../models/preset.dart';
+import '../../notifiers/character_notifier.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
+import '../../widgets/character_avatar.dart';
+import '../character/character_editor_page.dart';
+import '../character/identity_switch_page.dart';
 import 'provider_list_page.dart';
 import 'model_picker_page.dart';
 import 'appearance_settings_page.dart';
@@ -49,6 +54,16 @@ class SettingsPage extends ConsumerWidget {
             (value) => ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                const _ProfileHeader(),
+                Center(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('switch-identity'),
+                    onPressed: () => open(const IdentitySwitchPage()),
+                    icon: const Icon(Icons.switch_account_outlined),
+                    label: const Text('切换身份'),
+                  ),
+                ),
+                const Divider(),
                 ListTile(
                   key: const ValueKey('data-transfer'),
                   leading: const Icon(Icons.import_export),
@@ -140,6 +155,81 @@ class SettingsPage extends ConsumerWidget {
                 ),
               ],
             ),
+      ),
+    );
+  }
+}
+
+/// 设置页顶部的当前身份资料，点击进入头像、昵称与简介编辑。
+class _ProfileHeader extends ConsumerWidget {
+  const _ProfileHeader();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(activeUserCharacterProvider);
+    final character = user.asData?.value;
+    final theme = Theme.of(context);
+    return InkWell(
+      key: const ValueKey('edit-user-profile'),
+      borderRadius: BorderRadius.circular(16),
+      onTap:
+          character == null
+              ? null
+              : () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder:
+                      (_) => CharacterEditorPage(
+                        kind: CharacterKind.roleplay,
+                        character: character,
+                        userRole: true,
+                      ),
+                ),
+              ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            CharacterAvatar(character: character, radius: 44),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      character?.name ?? (user.isLoading ? '读取中…' : '用户资料不可用'),
+                      style: theme.textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+            if (character != null && character.brief.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  character.brief,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

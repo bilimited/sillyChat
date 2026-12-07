@@ -3,13 +3,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'entity_repository.dart';
 import '../storage/json_file_store.dart';
 import '../models/conversation.dart';
+import '../models/message.dart';
+import '../notifiers/character_notifier.dart';
+import '../notifiers/settings_notifier.dart';
 
-final conversationRepositoryProvider = FutureProvider<ConversationRepository>(
-  (ref) async => ConversationRepository(
-    await ref.watch(jsonFileStoreProvider.future),
-    cacheStore: await ref.watch(cacheFileStoreProvider.future),
-  ),
-);
+final conversationRepositoryProvider = FutureProvider<ConversationRepository>((
+  ref,
+) async {
+  final store = await ref.watch(jsonFileStoreProvider.future);
+  final cache = await ref.watch(cacheFileStoreProvider.future);
+  await ref.read(charactersProvider.future);
+  final settings = await ref.read(settingsProvider.future);
+  return ConversationRepository(
+    store,
+    cacheStore: cache,
+    legacyUserCharacterId: settings.activeUserCharacterId,
+  );
+});
 
 /// 索引错误与损坏会话分别报告，索引错误不表示会话正文保存失败。
 class ConversationCatalog extends EntityCollection<ConversationSummary> {
@@ -30,18 +40,24 @@ class ConversationIssueDetails {
     this.createdAt,
     this.updatedAt,
     this.fileModifiedAt,
+    this.userCharacterId,
   });
 
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? fileModifiedAt;
+  final String? userCharacterId;
 }
 
 class ConversationRepository extends EntityRepository<Conversation> {
-  ConversationRepository(JsonFileStore store, {required this.cacheStore})
-    : super(store, 'conversations');
+  ConversationRepository(
+    JsonFileStore store, {
+    required this.cacheStore,
+    this.legacyUserCharacterId,
+  }) : super(store, 'conversations');
 
   final JsonFileStore cacheStore;
+  final String? legacyUserCharacterId;
   Future<void> _pending = Future.value();
   ConversationCatalog? _catalog;
   Map<String, String> _fingerprints = {};
@@ -57,13 +73,17 @@ class ConversationRepository extends EntityRepository<Conversation> {
       createdAt: date('createdAt'),
       updatedAt: date('updatedAt'),
       fileModifiedAt: details.modifiedAt,
+      userCharacterId:
+          details.data?['userCharacterId'] is String
+              ? details.data!['userCharacterId'] as String
+              : null,
     );
   }
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
   @override
-  Set<int> get supportedVersions => const {6, 7, 8, 9, 10, 11};
+  Set<int> get supportedVersions => const {6, 7, 8, 9, 10, 11, 12};
   @override
   Conversation decode(Map<String, dynamic> json) {
     if ((json['schemaVersion'] as int) < 9 && json['mode'] == 'group') {
@@ -78,7 +98,52 @@ class ConversationRepository extends EntityRepository<Conversation> {
         },
       };
     }
+    if ((json['schemaVersion'] as int) < 12) {
+      final nodes = (json['nodes'] as Map<String, dynamic>);
+      final userIds = <String>{
+        for (final node in nodes.values)
+          if (node['sender']['type'] == 'user' &&
+              node['sender']['userId'] != UserSender.selfId)
+            node['sender']['userId'] as String,
+      };
+      if (userIds.length > 1) {
+        throw const FormatException('旧会话包含多个用户身份，无法自动转换，原文件已保留');
+      }
+      final userId = userIds.singleOrNull ?? legacyUserCharacterId;
+      if (userId == null) {
+        throw const FormatException('旧会话缺少用户身份，无法自动转换，原文件已保留');
+      }
+      json = {
+        ...json,
+        'userCharacterId': userId,
+        'nodes': {
+          for (final entry in nodes.entries)
+            entry.key: {
+              ...entry.value as Map<String, dynamic>,
+              if (entry.value['sender']['type'] == 'user')
+                'sender': {'type': 'user', 'userId': userId},
+            },
+        },
+      };
+    }
     return Conversation.fromJson(json);
+  }
+
+  // 首次读取旧版本时将明确转换结果落盘，后续切换身份不会重新归属。
+  @override
+  Future<Conversation?> get(String id) => _serial(() => _read(id));
+
+  Future<Conversation?> _read(String id) async {
+    final json = await store.read(
+      collection,
+      id,
+      supportedVersions: supportedVersions,
+    );
+    if (json == null) return null;
+    final entity = decode(json);
+    if (entity.id != id) throw FormatException('文件名与实体 ID 不一致: $id');
+    if (json['schemaVersion'] != schemaVersion) await super.save(entity);
+    return entity;
   }
 
   Map<String, dynamic> _upgradeMessage(Map<String, dynamic> json) {
@@ -194,14 +259,14 @@ class ConversationRepository extends EntityRepository<Conversation> {
     final stamps = <String, String>{};
     for (final id in await store.ids(collection)) {
       try {
-        final stamp = await store.fingerprint(collection, id);
-        if (stamp != null) stamps[id] = stamp;
-        final conversation = await get(id);
+        final conversation = await _read(id);
         if (conversation != null)
           items.add(ConversationSummary.fromConversation(conversation));
       } catch (error, stackTrace) {
         issues.add(EntityLoadIssue(id, error, stackTrace));
       }
+      final stamp = await store.fingerprint(collection, id);
+      if (stamp != null) stamps[id] = stamp;
     }
     _fingerprints = stamps;
     _catalog = _sorted(items, issues, indexError);

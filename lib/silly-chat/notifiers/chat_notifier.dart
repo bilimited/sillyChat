@@ -81,7 +81,12 @@ Future<ChatContextResult> _buildReplyContext(
   bool labelSenders = false,
 }) async {
   final collection = await ref.read(charactersProvider.future);
-  userCharacter ??= ref.read(activeUserCharacterProvider).requireValue;
+  userCharacter ??= await ref
+      .read(charactersProvider.notifier)
+      .requireUser(conversation.userCharacterId);
+  if (userCharacter.id != conversation.userCharacterId) {
+    throw StateError('上下文用户身份与会话不一致');
+  }
   final characters = {for (final c in collection.items) c.id: c};
   characters[userCharacter.id] = userCharacter;
   final group =
@@ -252,11 +257,25 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     }
   }
 
-  Future<void> create(Conversation conversation) => _serial(() async {
+  Future<void> create(Conversation conversation) {
+    final link = ref.keepAlive();
+    return ref
+        .read(charactersProvider.notifier)
+        .createUserConversation(
+          conversation.userCharacterId,
+          () => _create(conversation),
+        )
+        .whenComplete(link.close);
+  }
+
+  Future<void> _create(Conversation conversation) => _serial(() async {
     if (_temporary) throw StateError('请通过侧边聊天入口创建临时会话');
     if (await future != null) throw StateError('会话已存在: $id');
     if (conversation.id != id) throw ArgumentError('会话 ID 与状态 ID 不一致');
     if (conversation.name.trim().isEmpty) throw ArgumentError('会话名称不能为空');
+    await ref
+        .read(charactersProvider.notifier)
+        .requireUser(conversation.userCharacterId);
     if (conversation is GroupConversation) {
       final group = await (await ref.read(
         chatGroupRepositoryProvider.future,
@@ -307,13 +326,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           DirectConversation(
             id: id,
             name: '侧边聊天',
+            userCharacterId: source.userCharacterId,
             characterId: assistant.id,
             createdAt: now,
             updatedAt: now,
             messages: [
               Message(
                 id: const Uuid().v4(),
-                sender: const UserSender(),
+                sender: UserSender(source.userCharacterId),
                 parts: parts,
                 createdAt: now,
                 hidden: true,
@@ -423,7 +443,9 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   }) => _serial(() async {
     final current = await _current();
     await ref.read(charactersProvider.future);
-    final user = ref.read(activeUserCharacterProvider).requireValue;
+    final user = await ref
+        .read(charactersProvider.notifier)
+        .requireUser(current.userCharacterId);
     final ids = [...attachmentIds, ...images.map((image) => image.reference)];
     await _saveImages(
       images,
@@ -567,8 +589,10 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     Object? prepareError;
     StackTrace? prepareStack;
     final operation = _serial(() async {
-      await ref.read(charactersProvider.future);
-      final user = ref.read(activeUserCharacterProvider).requireValue;
+      final current = await _current();
+      final user = await ref
+          .read(charactersProvider.notifier)
+          .requireUser(current.userCharacterId);
       await prepare?.call(user);
       prepared = true;
       committed?.complete();
@@ -974,15 +998,16 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
   Future<Message> addHiddenMessage(
     String content, {
     List<String> attachmentIds = const [],
-  }) => _serial(
-    () async => _add(
-      await _current(),
-      const UserSender(),
+  }) => _serial(() async {
+    final current = await _current();
+    return _add(
+      current,
+      UserSender(current.userCharacterId),
       content,
       attachmentIds: attachmentIds,
       hidden: true,
-    ),
-  );
+    );
+  });
 
   /// 单聊编辑最新用户消息并自动回复；群聊编辑末条普通消息，只保存新分支。
   /// 旧输入和原回复留在树中，API 失败不使调用方重复提交编辑。
@@ -1071,10 +1096,14 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     }
   }
 
-  Future<void> delete() async {
+  Future<void> delete({bool stopGeneration = false}) async {
     if (_temporary) throw StateError('请关闭侧边聊天');
     final link = ref.keepAlive();
     try {
+      if (stopGeneration) {
+        stopReply();
+        await _replyTask;
+      }
       await ref.read(sideChatsProvider.notifier).close(id);
       await _serial(() async {
         // 等待首次加载，避免旧快照在删除后重新发布；损坏文件仍允许明确删除。

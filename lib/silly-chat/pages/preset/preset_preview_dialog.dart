@@ -42,7 +42,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
   Widget build(BuildContext context) {
     final characters = ref.watch(charactersProvider);
     final user = ref.watch(activeUserCharacterProvider);
-    final summaries = ref.watch(conversationsProvider);
+    final summaries = ref.watch(visibleConversationsProvider);
     final lorebooks = ref.watch(lorebooksProvider);
     final settings = ref.watch(settingsProvider);
     final evaluate = ref.watch(lorebookEvaluatorProvider);
@@ -109,6 +109,9 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
       preview = const Center(child: Text('预览数据无法读取，请关闭后重试；原文件已保留。'));
     } else if (_conversationId != null && conversation == null) {
       preview = const Center(child: Text('所选会话已不存在，请重新选择。'));
+    } else if (conversation != null &&
+        conversation.userCharacterId != user.requireValue.id) {
+      preview = const Center(child: Text('所选会话属于其他身份，请重新选择。'));
     } else if ((conversation is GroupConversation || isGroupPreset) &&
         group == null) {
       preview = const Center(child: Text('请选择可用群聊，群聊定义缺失时无法预览。'));
@@ -137,6 +140,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
                 (isGroupPreset
                     ? GroupConversation(
                       id: 'preview',
+                      userCharacterId: user.requireValue.id,
                       name: group!.name,
                       groupId: group.id,
                       createdAt: _time,
@@ -144,6 +148,7 @@ class _PresetPreviewDialogState extends ConsumerState<PresetPreviewDialog> {
                     )
                     : DirectConversation(
                       id: 'preview',
+                      userCharacterId: user.requireValue.id,
                       name: '预览',
                       characterId: targetId!,
                       createdAt: _time,

@@ -5,12 +5,13 @@ import '../models/conversation.dart';
 import '../models/character.dart';
 import '../repositories/conversation_repository.dart';
 import 'chat_notifier.dart';
+import 'character_notifier.dart';
 
 /// 按群聊 ID 派生会话列表，不持久化反向索引或加载完整历史。
 final groupConversationsProvider = Provider.autoDispose
     .family<AsyncValue<ConversationCatalog>, String>((ref, groupId) {
       return ref
-          .watch(conversationsProvider)
+          .watch(visibleConversationsProvider)
           .whenData(
             (catalog) => ConversationCatalog(
               catalog.items.where(
@@ -30,6 +31,23 @@ final conversationsProvider =
       retry: (_, __) => null,
     );
 
+/// 全量摘要只有一个修改入口，当前身份的列表由此派生。
+final visibleConversationsProvider = Provider<AsyncValue<ConversationCatalog>>((
+  ref,
+) {
+  final user = ref.watch(activeUserCharacterProvider);
+  final catalog = ref.watch(conversationsProvider);
+  if (user.hasError) return AsyncError(user.error!, user.stackTrace!);
+  if (!user.hasValue) return const AsyncLoading();
+  return catalog.whenData(
+    (value) => ConversationCatalog(
+      value.items.where((c) => c.userCharacterId == user.requireValue.id),
+      value.issues,
+      value.indexError,
+    ),
+  );
+});
+
 /// 列表只缓存派生摘要；创建/删除也委托给对应会话的唯一修改入口。
 class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
   Future<void> _pending = Future.value();
@@ -41,12 +59,18 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
   Future<DirectConversation> createDirect(
     String name, {
     String? characterId,
+    String? userCharacterId,
     Iterable<String> lorebookIds = const [],
   }) async {
+    await ref.read(charactersProvider.future);
+    final userId =
+        userCharacterId ??
+        ref.read(activeUserCharacterProvider).requireValue.id;
     final now = DateTime.now().toUtc();
     final conversation = DirectConversation(
       id: const Uuid().v4(),
       name: name,
+      userCharacterId: userId,
       characterId: characterId ?? builtInAssistant.id,
       lorebookIds: lorebookIds,
       createdAt: now,
@@ -59,12 +83,18 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
   Future<GroupConversation> createGroup(
     String name, {
     required String groupId,
+    String? userCharacterId,
     Iterable<String> lorebookIds = const [],
   }) async {
+    await ref.read(charactersProvider.future);
+    final userId =
+        userCharacterId ??
+        ref.read(activeUserCharacterProvider).requireValue.id;
     final now = DateTime.now().toUtc();
     final conversation = GroupConversation(
       id: const Uuid().v4(),
       name: name,
+      userCharacterId: userId,
       groupId: groupId,
       lorebookIds: lorebookIds,
       createdAt: now,

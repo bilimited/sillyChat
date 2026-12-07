@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/conversation.dart';
+import '../../notifiers/chat_notifier.dart';
 import '../../notifiers/character_notifier.dart';
 import '../../notifiers/side_chat_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/chat_side_drawer.dart';
 import '../../widgets/side_drawer_layout.dart';
-import '../character/user_character_list_page.dart';
 import '../../widgets/app_sidebar.dart';
 import '../../widgets/conversation_history.dart';
 import '../character/character_list_page.dart';
@@ -44,6 +45,22 @@ class _HomePageState extends ConsumerState<HomePage> {
       _ensureSideSource = null;
       _window++;
     });
+  }
+
+  /// 新聊天沿用当前打开聊天的角色或群聊；没有来源时保持空白新聊天。
+  void _startNewChat() {
+    final id = _conversationId;
+    final conversation =
+        id == null ? null : ref.read(chatProvider(id)).asData?.value;
+    switch (conversation) {
+      case DirectConversation(:final characterId):
+        _select(characterId: characterId);
+      case GroupConversation(:final groupId):
+        _select(groupId: groupId);
+      default:
+        // 会话尚未创建时沿用当前草稿选的来源。
+        _select(characterId: _characterId, groupId: _groupId);
+    }
   }
 
   Future<void> _openGroups() async {
@@ -127,6 +144,11 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(activeUserCharacterProvider, (previous, next) {
+      final before = previous?.asData?.value.id;
+      final after = next.asData?.value.id;
+      if (before != null && after != null && before != after) _select();
+    });
     final sideId = ref.watch(sideChatsProvider)[_conversationId];
     final mainChat = ChatPage(
       key: ValueKey(_window),
@@ -151,24 +173,16 @@ class _HomePageState extends ConsumerState<HomePage> {
       // 键盘避让由内部聊天 Scaffold 完成，避免嵌套时重复减去键盘高度。
       resizeToAvoidBottomInset: false,
       drawer: AppSidebar(
-        onNewChat: () => _select(),
+        onNewChat: _startNewChat,
         onOpenCharacters: _openCharacters,
         onOpenGroups: _openGroups,
-        onOpenSettings: _openSettings,
-        userRoleButton: Consumer(
+        accountButton: Consumer(
           builder: (context, ref, _) {
             final user = ref.watch(activeUserCharacterProvider).asData?.value;
             return IconButton(
-              key: const ValueKey('open-user-characters'),
-              tooltip: user == null ? '用户角色' : '用户角色：${user.name}',
-              onPressed: () {
-                _scaffoldKey.currentState?.closeDrawer();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const UserCharacterListPage(),
-                  ),
-                );
-              },
+              key: const ValueKey('open-settings'),
+              tooltip: user == null ? '设置' : '设置（${user.name}）',
+              onPressed: _openSettings,
               icon: CharacterAvatar(character: user, radius: 18),
             );
           },
@@ -186,6 +200,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           ).push(MaterialPageRoute(builder: (_) => const LorebookListPage()));
         },
         history: ConversationHistory(
+          key: ValueKey(
+            ref.watch(activeUserCharacterProvider).asData?.value.id,
+          ),
           selectedId: _conversationId,
           onSelected: (id) => _select(conversationId: id),
           onNewCharacterChat: (id) => _select(characterId: id),
