@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/character.dart';
 import '../../models/attachment.dart';
+import '../../models/app_settings.dart';
 import '../../models/workspace_file.dart';
 import '../../notifiers/workspace_notifier.dart';
 import '../workspace/workspace_page.dart';
@@ -30,6 +31,7 @@ import '../../notifiers/conversation_notifier.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/character_wheel.dart';
 import '../../widgets/chat_composer.dart';
+import '../../widgets/chat_model_button.dart';
 import '../../widgets/chat_lorebook_chips.dart';
 import '../../widgets/input_autocomplete.dart';
 import '../../widgets/shortcut_input.dart';
@@ -93,6 +95,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   bool _pickingImages = false;
   bool _sending = false;
   bool _changingMessage = false;
+
+  /// 新会话尚未落盘时的模型选择，创建时写入会话。
+  ModelSelection? _pendingSelection;
   bool get _sideChat =>
       _conversationId != null &&
       ref.read(sideChatsProvider).containsValue(_conversationId);
@@ -147,12 +152,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               groupId: group.id,
               userCharacterId: userCharacterId,
               lorebookIds: lorebookIds,
+              modelSelection: _pendingSelection,
             )
             : await conversations.createDirect(
               character!.name,
               characterId: character.id,
               userCharacterId: userCharacterId,
               lorebookIds: lorebookIds,
+              modelSelection: _pendingSelection,
             );
     if (mounted) {
       setState(() => _conversationId = conversation.id);
@@ -218,6 +225,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   void _notice(String text) {
     if (mounted)
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// 会话已存在时写入会话；尚未创建时先记在页面，首条消息创建会话时带上。
+  Future<void> _changeModelSelection(ModelSelection? selection) async {
+    if (!mounted) return;
+    final id = _conversationId;
+    if (id == null) {
+      setState(() => _pendingSelection = selection);
+      return;
+    }
+    final container = ProviderScope.containerOf(context, listen: false);
+    await container
+        .read(chatProvider(id).notifier)
+        .setModelSelection(selection);
   }
 
   /// 选区菜单写入：只保存内容，名称由内容派生。
@@ -297,6 +318,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     groupId: group.id,
                     createdAt: DateTime.now(),
                     updatedAt: DateTime.now(),
+                    modelSelection: _pendingSelection,
                   )
                   : DirectConversation(
                     id: 'pending-conversation',
@@ -305,6 +327,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     characterId: character.id,
                     createdAt: DateTime.now(),
                     updatedAt: DateTime.now(),
+                    modelSelection: _pendingSelection,
                   )
               : await container.read(chatProvider(id).future);
       if (current == null) throw StateError('会话不存在');
@@ -895,6 +918,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               characterId: character.id,
               createdAt: now,
               updatedAt: now,
+              modelSelection: _pendingSelection,
             )
             : null;
     final inspect = await showDialog<bool>(
@@ -994,6 +1018,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         book.id: book,
     };
     final conversation = snapshot?.asData?.value;
+    // 会话绑定优先；新会话尚未落盘时用页面暂存的选择；都不是则跟随默认模型。
+    final boundSelection = conversation?.modelSelection ?? _pendingSelection;
+    final defaultModel = settings.asData?.value.defaultModel;
+    final effectiveSelection =
+        boundSelection ??
+        (defaultModel == null ? null : ModelSelection(model: defaultModel));
     final activeUser = ref.watch(activeUserCharacterProvider);
     final ownsConversation =
         conversation == null ||
@@ -1433,6 +1463,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           focusNode: _inputFocus,
                           enabled: ready && !characters.hasError,
                           busy: busy,
+                          modelButton: ChatModelButton(
+                            selection: effectiveSelection,
+                            isBound: boundSelection != null,
+                            enabled: ready && !characters.hasError && !busy,
+                            onChanged: _changeModelSelection,
+                          ),
                           secondaryAction:
                               isGroup
                                   ? IconButton.filledTonal(
@@ -1477,15 +1513,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           onSend: () => _send(character, group),
                         ),
                       ),
-                      if (ready)
+                      if (ready && (isGroup || effectiveSelection == null))
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: Text(
-                            isGroup
-                                ? '发送仅保存消息，回复需手动指定角色'
-                                : settings.asData?.value.defaultModel == null
-                                ? '请在设置中配置服务商并选择默认模型'
-                                : '回复由 AI 生成',
+                            isGroup ? '发送仅保存消息，回复需手动指定角色' : '请在设置中配置服务商并选择模型',
                             style: Theme.of(
                               context,
                             ).textTheme.labelSmall?.copyWith(

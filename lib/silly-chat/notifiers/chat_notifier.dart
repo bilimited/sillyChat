@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../api/api.dart' as api;
+import '../models/app_settings.dart';
 import '../models/conversation.dart';
 import '../models/character.dart';
 import '../models/preset.dart';
@@ -23,6 +24,7 @@ import '../repositories/conversation_repository.dart';
 import '../repositories/provider_repository.dart';
 import 'conversation_notifier.dart';
 import 'character_notifier.dart';
+import 'provider_notifier.dart';
 import 'chat_connection.dart';
 import 'chat_context.dart';
 import 'chat_reply_state.dart';
@@ -46,30 +48,31 @@ final chatHistoryGraphProvider = Provider.autoDispose
     });
 
 /// 只构建打开检视页时的会话快照，不发起生成或修改聊天记录。
-final chatContextInspectionProvider = FutureProvider.autoDispose
-    .family<ChatContextResult, Conversation>((ref, conversation) async {
-      final result = await _buildReplyContext(ref, conversation);
-      final messages = await ref
-          .read(chatImagesProvider)
-          .hydrate(result.messages);
-      // 检视无需密钥或建立连接；未选模型时仍可检视原始结构化上下文。
-      final selection = (await ref.read(settingsProvider.future)).defaultModel;
-      final profile =
-          selection == null
-              ? null
-              : await (await ref.read(
-                providerRepositoryProvider.future,
-              )).get(selection.providerId);
-      return ChatContextResult(
-        messages:
-            profile == null
-                ? messages
-                : prepareProtocolReplay(messages, profile.adapterType),
-        diagnostics: result.diagnostics,
-        lorebookSources: result.lorebookSources,
-        lorebookEntries: result.lorebookEntries,
-      );
-    }, retry: (_, __) => null);
+final chatContextInspectionProvider = FutureProvider.autoDispose.family<
+  ChatContextResult,
+  Conversation
+>((ref, conversation) async {
+  final result = await _buildReplyContext(ref, conversation);
+  final messages = await ref.read(chatImagesProvider).hydrate(result.messages);
+  // 检视无需密钥或建立连接；未选模型时仍可检视原始结构化上下文。
+  final settings = await ref.read(settingsProvider.future);
+  final selection = conversation.modelSelection?.model ?? settings.defaultModel;
+  final profile =
+      selection == null
+          ? null
+          : await (await ref.read(
+            providerRepositoryProvider.future,
+          )).get(selection.providerId);
+  return ChatContextResult(
+    messages:
+        profile == null
+            ? messages
+            : prepareProtocolReplay(messages, profile.adapterType),
+    diagnostics: result.diagnostics,
+    lorebookSources: result.lorebookSources,
+    lorebookEntries: result.lorebookEntries,
+  );
+}, retry: (_, __) => null);
 
 /// 实际发送与检视共用预设解析、变量替换和世界书筛选/注入流程。
 Future<ChatContextResult> _buildReplyContext(
@@ -392,6 +395,18 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     });
   }
 
+  /// 只改变该会话使用的模型，不更新时间，避免把会话顶到列表最前。
+  Future<void> setModelSelection(ModelSelection? selection) =>
+      _serial(() async {
+        final current = await _current();
+        await _publish(
+          current.copyWith(
+            modelSelection: selection,
+            clearModelSelection: selection == null,
+          ),
+        );
+      });
+
   Future<void> deactivateLorebook(String bookId) => _serial(() async {
     final current = await _current();
     final settings = await ref.read(settingsProvider.future);
@@ -588,6 +603,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
     var finalStatus = previousStatus;
     Object? prepareError;
     StackTrace? prepareStack;
+    String? usedProviderId;
     final operation = _serial(() async {
       final current = await _current();
       final user = await ref
@@ -619,8 +635,15 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
       final targetId = replyCharacterId ?? original.targetCharacterId!;
       final messages = context.messages;
       if (messages.isEmpty) throw StateError('预设未生成任何消息，请检查条目开关与内容');
-      final resolved = await resolveChatModel(ref);
+      final selection = original.modelSelection;
+      final resolved = await resolveChatModel(ref, selection: selection);
+      // 档位可能因服务商目录变化而失效，此时按默认档位请求。
+      final reasoningEffort = effectiveReasoningEffort(
+        selection?.reasoningEffort,
+        resolved.model,
+      );
       final client = resolved.client;
+      usedProviderId = client.config.id;
       ChatImages.checkCapability(
         messages,
         client,
@@ -718,6 +741,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           final request = api.ChatRequest(
             model: resolved.model.id,
             modelOverride: resolved.model,
+            reasoningEffort: reasoningEffort,
             messages: prepareProtocolReplay(
               requestMessages,
               client.config.adapterType,
@@ -941,11 +965,24 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
           _handle = null;
           _replyBusy = false;
           if (ref.mounted) status.update(finalStatus);
+          // 余额随每次请求结束刷新；失败只影响余额显示，不影响回复结果。
+          if (usedProviderId != null) _refreshBalance(usedProviderId!);
           if (prepareError != null)
             committed!.completeError(prepareError!, prepareStack!);
           subscription.close();
           generationLink.close();
         });
+  }
+
+  void _refreshBalance(String providerId) {
+    final providers = ref.read(providersProvider.notifier);
+    unawaited(() async {
+      try {
+        await providers.refreshBalance(providerId);
+      } catch (_) {
+        // 余额是附加信息：服务商不支持、无权限或网络失败时保持上一次的值。
+      }
+    }());
   }
 
   /// 手动提交一条完整角色消息；自动生成通过 generateReply 写入。

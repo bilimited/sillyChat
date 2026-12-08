@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'adapters/deepseek_adapter.dart';
+import 'adapters/kimi_adapter.dart';
 import 'adapters/minimax_adapter.dart';
 import 'adapters/openai_adapter.dart';
 import 'adapters/openai_chat_completions_adapter.dart';
@@ -110,6 +111,7 @@ class ApiClient {
         ApiAdapterType.openaiChatCompletions => OpenAiChatCompletionsAdapter(),
         ApiAdapterType.zhipu => ZhipuAdapter(),
         ApiAdapterType.minimax => MinimaxAdapter(),
+        ApiAdapterType.kimi => KimiAdapter(),
       } {
     config.validate();
     _dio.options.connectTimeout = config.connectTimeout;
@@ -262,10 +264,10 @@ class ApiClient {
 
   Future<AccountBalance> fetchBalance({ApiCancellation? cancellation}) =>
       _operation(cancellation, (token) async {
-        if (config.adapterType != ApiAdapterType.deepseek) {
-          throw const ApiException(ApiErrorType.unsupported, '服务商不支持余额查询。');
-        }
-        return _adapter.decodeBalance(await _getJson('/user/balance', token));
+        final uri = _adapter.balanceUri(config);
+        if (uri == null)
+          throw const ApiException(ApiErrorType.unsupported, '该服务商不提供余额查询。');
+        return _adapter.decodeBalance(await _getJsonUri(uri, token));
       });
 
   Future<ConnectionCheck> testConnection({
@@ -327,8 +329,11 @@ class ApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> _getJson(String path, CancelToken token) async {
-    final response = await _send(path, token);
+  Future<Map<String, dynamic>> _getJson(String path, CancelToken token) =>
+      _getJsonUri(Uri.parse('${config.effectiveBaseUrl}$path'), token);
+
+  Future<Map<String, dynamic>> _getJsonUri(Uri uri, CancelToken token) async {
+    final response = await _sendTo(uri, token);
     try {
       return decodeObject(
         await utf8.decoder
@@ -344,9 +349,16 @@ class ApiClient {
     String path,
     CancelToken token, {
     Map<String, dynamic>? body,
+  }) =>
+      _sendTo(Uri.parse('${config.effectiveBaseUrl}$path'), token, body: body);
+
+  Future<Response<ResponseBody>> _sendTo(
+    Uri uri,
+    CancelToken token, {
+    Map<String, dynamic>? body,
   }) async {
-    final response = await _dio.request<ResponseBody>(
-      '${config.effectiveBaseUrl}$path',
+    final response = await _dio.requestUri<ResponseBody>(
+      uri,
       data: body,
       cancelToken: token,
       options: Options(

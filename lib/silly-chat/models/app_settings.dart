@@ -21,6 +21,35 @@ class ModelRef {
     'providerId': providerId,
     'modelId': modelId,
   };
+  @override
+  bool operator ==(Object other) =>
+      other is ModelRef &&
+      other.providerId == providerId &&
+      other.modelId == modelId;
+  @override
+  int get hashCode => Object.hash(providerId, modelId);
+}
+
+/// 会话级模型绑定；`reasoningEffort` 为 null 表示使用服务商默认档位。
+class ModelSelection {
+  const ModelSelection({required this.model, this.reasoningEffort});
+  final ModelRef model;
+  final String? reasoningEffort;
+  factory ModelSelection.fromJson(Map<String, dynamic> json) => ModelSelection(
+    model: ModelRef.fromJson(json['model'] as Map<String, dynamic>),
+    reasoningEffort: json['reasoningEffort'] as String?,
+  );
+  Map<String, dynamic> toJson() => {
+    'model': model.toJson(),
+    if (reasoningEffort != null) 'reasoningEffort': reasoningEffort,
+  };
+  @override
+  bool operator ==(Object other) =>
+      other is ModelSelection &&
+      other.model == model &&
+      other.reasoningEffort == reasoningEffort;
+  @override
+  int get hashCode => Object.hash(model, reasoningEffort);
 }
 
 class AppSettings {

@@ -81,9 +81,9 @@ class ConversationRepository extends EntityRepository<Conversation> {
   }
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
   @override
-  Set<int> get supportedVersions => const {6, 7, 8, 9, 10, 11, 12};
+  Set<int> get supportedVersions => const {6, 7, 8, 9, 10, 11, 12, 13};
   @override
   Conversation decode(Map<String, dynamic> json) {
     if ((json['schemaVersion'] as int) < 9 && json['mode'] == 'group') {

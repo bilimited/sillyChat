@@ -14,6 +14,10 @@ abstract class ProviderAdapter {
   Map<String, dynamic> encode(ChatRequest request, String model);
   ResponseDecoder createDecoder();
 
+  /// 余额查询地址；null 表示该服务商没有可用的余额接口。
+  /// 路径不一定挂在基础地址下（MiniMax 的余额在 /v1 之外），由实现自行拼接。
+  Uri? balanceUri(ApiConfig config) => null;
+
   void validate(ChatRequest request, ModelDescriptor model) {
     void invalid(String message) =>
         throw ApiException(ApiErrorType.configuration, message);
@@ -141,6 +145,17 @@ class AccountBalance {
   AccountBalance({required this.available, required List<BalanceEntry> entries})
     : entries = List.unmodifiable(entries);
 }
+
+/// 余额字段有的返回字符串、有的返回数字；非法或缺失值返回 null。
+double? parseAmount(Object? value) => switch (value) {
+  num() => value.toDouble(),
+  String() => double.tryParse(value),
+  _ => null,
+};
+
+/// 金额统一保留两位小数；缺失按 0 处理，避免界面出现 null 或空串。
+String formatAmount(Object? value) =>
+    (parseAmount(value) ?? 0).toStringAsFixed(2);
 
 Map<String, dynamic> decodeObject(String data) {
   final json = jsonDecode(data);

@@ -4,6 +4,7 @@ import '../../api/api.dart';
 import '../../models/app_settings.dart';
 import '../../notifiers/provider_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
+import '../../widgets/provider_balance.dart';
 import '../../widgets/provider_logo.dart';
 import 'provider_editor_dialog.dart';
 
@@ -305,6 +306,50 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
               padding: const EdgeInsets.only(top: 12),
               child: Text(entry.issue!),
             ),
+          if (entry.profile.adapterType.supportsBalance) ...[
+            const Divider(height: 40),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '账户余额',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        entry.balance == null
+                            ? '尚未查询；每次对话结束后自动更新'
+                            : '${balanceText(entry.balance)} · 更新于 '
+                                '${entry.balanceAt!.toLocal().toString().split('.').first}',
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  key: const ValueKey('refresh-balance'),
+                  onPressed:
+                      _busy || !entry.hasKey
+                          ? null
+                          : () => _run((token) async {
+                            final settings = await container.read(
+                              settingsProvider.future,
+                            );
+                            final balance = await notifier.refreshBalance(
+                              widget.id,
+                              network: settings.network,
+                              cancellation: token,
+                            );
+                            return '余额 ${balanceText(balance)}';
+                          }),
+                  icon: const Icon(Icons.account_balance_wallet_outlined),
+                  label: const Text('查询余额'),
+                ),
+              ],
+            ),
+          ],
           const Divider(height: 40),
           Row(
             children: [

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/model_descriptor.dart';
+import '../api/api.dart' show AccountBalance, BalanceEntry;
 import '../models/provider_profile.dart';
 import '../storage/credential_store.dart';
 import '../storage/json_file_store.dart';
@@ -143,6 +144,17 @@ class ProviderProfileRepository extends EntityRepository<ProviderProfile> {
       } catch (_) {
         issue = [if (issue != null) issue, '模型缓存无法读取，可重新刷新'].join('；');
       }
+      AccountBalance? balance;
+      DateTime? balanceAt;
+      try {
+        final json = await store.read('provider_balance', profile.id);
+        if (json != null) {
+          balance = _decodeBalance(json);
+          balanceAt = DateTime.parse(json['fetchedAt'] as String);
+        }
+      } catch (_) {
+        issue = [if (issue != null) issue, '余额记录无法读取，可重新查询'].join('；');
+      }
       entries.add(
         ProviderEntry(
           profile: profile,
@@ -150,6 +162,8 @@ class ProviderProfileRepository extends EntityRepository<ProviderProfile> {
           models: models.values,
           refreshedAt: refreshedAt,
           issue: issue,
+          balance: balance,
+          balanceAt: balanceAt,
         ),
       );
     }
@@ -171,4 +185,38 @@ class ProviderProfileRepository extends EntityRepository<ProviderProfile> {
       'models': models.map((m) => m.toJson()).toList(),
     });
   }
+
+  /// 余额是派生数据，与实体分开存放；按服务商 ID 各一份，可随时重建。
+  Future<void> saveBalance(String providerId, AccountBalance balance) =>
+      store.write('provider_balance', providerId, {
+        'providerId': providerId,
+        'fetchedAt': DateTime.now().toUtc().toIso8601String(),
+        'available': balance.available,
+        'entries': [
+          for (final entry in balance.entries)
+            {
+              'currency': entry.currency,
+              'total': entry.total,
+              'granted': entry.granted,
+              'toppedUp': entry.toppedUp,
+            },
+        ],
+      });
+
+  Future<void> clearBalance(String providerId) =>
+      store.delete('provider_balance', providerId);
+
+  static AccountBalance _decodeBalance(Map<String, dynamic> json) =>
+      AccountBalance(
+        available: json['available'] as bool? ?? false,
+        entries: [
+          for (final entry in json['entries'] as List? ?? const [])
+            BalanceEntry(
+              currency: (entry as Map)['currency'] as String? ?? 'CNY',
+              total: entry['total'] as String? ?? '0.00',
+              granted: entry['granted'] as String? ?? '0.00',
+              toppedUp: entry['toppedUp'] as String? ?? '0.00',
+            ),
+        ],
+      );
 }

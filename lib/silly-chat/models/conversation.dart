@@ -1,6 +1,7 @@
 import 'message.dart';
 import 'message_history.dart';
 import 'named_entity.dart';
+import 'app_settings.dart';
 
 enum ConversationMode { direct, group }
 
@@ -17,6 +18,7 @@ sealed class Conversation extends NamedEntity {
     Iterable<Message> messages = const [],
     MessageHistory? history,
     Iterable<String> lorebookIds = const [],
+    this.modelSelection,
   }) : createdAt = createdAt.toUtc(),
        updatedAt = updatedAt.toUtc(),
        history = history ?? MessageHistory.linear(messages),
@@ -50,6 +52,9 @@ sealed class Conversation extends NamedEntity {
   );
   final List<String> lorebookIds;
 
+  /// 为空表示使用应用默认模型；绑定不影响列表排序和摘要。
+  final ModelSelection? modelSelection;
+
   ConversationMode get mode;
   List<String> get characterIds;
   String? get targetCharacterId;
@@ -59,6 +64,8 @@ sealed class Conversation extends NamedEntity {
     DateTime? updatedAt,
     MessageHistory? history,
     Iterable<String>? lorebookIds,
+    ModelSelection? modelSelection,
+    bool clearModelSelection = false,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -83,6 +90,7 @@ sealed class Conversation extends NamedEntity {
         history: history,
         lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         characterId: json['characterId'] as String,
+        modelSelection: _readModelSelection(json['modelSelection']),
       ),
       'group' => GroupConversation(
         id: json['id'] as String,
@@ -93,10 +101,16 @@ sealed class Conversation extends NamedEntity {
         history: history,
         lorebookIds: (json['lorebookIds'] as List).cast<String>(),
         groupId: json['groupId'] as String,
+        modelSelection: _readModelSelection(json['modelSelection']),
       ),
       _ => throw FormatException('未知会话模式: ${json['mode']}'),
     };
   }
+
+  static ModelSelection? _readModelSelection(Object? value) =>
+      value == null
+          ? null
+          : ModelSelection.fromJson(value as Map<String, dynamic>);
 
   @override
   Map<String, dynamic> toJson() => {
@@ -108,6 +122,7 @@ sealed class Conversation extends NamedEntity {
     'nodes': {for (final node in history.nodes.values) node.id: node.toJson()},
     'cursorNodeId': history.cursorNodeId,
     'lorebookIds': lorebookIds,
+    if (modelSelection != null) 'modelSelection': modelSelection!.toJson(),
   };
 }
 
@@ -121,6 +136,7 @@ final class DirectConversation extends Conversation {
     super.messages,
     super.history,
     super.lorebookIds,
+    super.modelSelection,
     required this.characterId,
   }) {
     if (characterId.trim().isEmpty) throw const FormatException('对话角色 ID 不能为空');
@@ -143,6 +159,8 @@ final class DirectConversation extends Conversation {
     DateTime? updatedAt,
     MessageHistory? history,
     Iterable<String>? lorebookIds,
+    ModelSelection? modelSelection,
+    bool clearModelSelection = false,
   }) => DirectConversation(
     id: id,
     name: name ?? this.name,
@@ -152,6 +170,8 @@ final class DirectConversation extends Conversation {
     history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
     characterId: characterId ?? this.characterId,
+    modelSelection:
+        clearModelSelection ? null : modelSelection ?? this.modelSelection,
   );
 
   @override
@@ -171,6 +191,7 @@ final class GroupConversation extends Conversation {
     super.messages,
     super.history,
     super.lorebookIds,
+    super.modelSelection,
     required this.groupId,
   }) {
     if (groupId.trim().isEmpty) throw const FormatException('群聊 ID 不能为空');
@@ -202,6 +223,8 @@ final class GroupConversation extends Conversation {
     DateTime? updatedAt,
     MessageHistory? history,
     Iterable<String>? lorebookIds,
+    ModelSelection? modelSelection,
+    bool clearModelSelection = false,
   }) => GroupConversation(
     id: id,
     name: name ?? this.name,
@@ -211,6 +234,8 @@ final class GroupConversation extends Conversation {
     history: history ?? this.history,
     lorebookIds: lorebookIds ?? this.lorebookIds,
     groupId: groupId,
+    modelSelection:
+        clearModelSelection ? null : modelSelection ?? this.modelSelection,
   );
 
   @override

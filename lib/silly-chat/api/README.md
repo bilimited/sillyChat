@@ -39,6 +39,7 @@ await connections.close();
 - `openaiChatCompletions`：通用 `/chat/completions`，不发送 DeepSeek 专用字段，不自动切换协议；支持文本、图片、工具与拒绝内容。兼容服务的具体能力仍由服务端决定。
 - `zhipu`：智谱 `/api/paas/v4/chat/completions`，发送 `thinking` 与 `reasoning_effort`，使用 `max_tokens`，服务端仅接受 auto 工具选择；接受但不回传历史推理内容。
 - `minimax`：MiniMax `/v1/chat/completions`，发送 `thinking`（adaptive/disabled）、`reasoning_effort` 与 `reasoning_split`，使用 `max_completion_tokens`；工具轮次回传 `reasoning_content`，`none` 工具选择通过不下发工具实现；仅支持图片输入。
+- `kimi`：Kimi（Moonshot）`/v1/chat/completions`，K3 采样参数固定，因此不发送 `temperature`/`top_p`/`n`/penalty；思考常开、无 `thinking` 字段，只用顶层 `reasoning_effort`（low/high/max）；使用 `max_completion_tokens`；多轮与工具轮次原样回传 `reasoning_content`；指定函数工具选择与思考不兼容，提前拒绝；仅支持图片输入。
 - 两种 Chat Completions 实现只共享响应解码器，编码各自独立。通用实现当前拒绝推理历史回传，避免猜测兼容性。
 - 通用 Chat Completions 流式请求开启 `stream_options.include_usage`，解码器独立处理用量块（包括空 `choices`）；DeepSeek 最后内容块和 Responses 终态中的用量统一为 `TokenUsage.inputTokens` 等字段。应用消息只保存本次输入量和窗口快照，不累计通信层用量。
 - `ModelDescriptor` 位于 `model_descriptor.dart`，未知能力为 null，不等于不支持。能力优先级为本次请求 `modelOverride`、当前客户端最近发现的非空字段、未知默认值。通信层不再按品牌自动套用静态模型目录；预装和缓存能力由应用按服务商解析后传入。
@@ -51,7 +52,8 @@ await connections.close();
 - 相同快照复用连接。`register` 更换快照后，新请求进入新池，旧客户端通过 `retire()` 停止接收新操作，已有请求完成后关闭。`remove(id)` 显式取消该 ID 的当前及退役连接；`close()` 取消全部请求并等待清理。
 - 每个请求独立取消，取消最后一个事件订阅也会停止该请求。`result` 始终返回唯一终态，不另发 stream error；同步配置错误可抛出 `ApiException`。
 - `connectTimeout`、`sendTimeout`、`receiveTimeout`、`idleTimeout` 来自应用全局 `ApiNetworkOptions`。响应超时约束等待数据的空闲时间，不限制整个生成总时长。
-- `listModels()` 返回远端提供的模型字段，不承诺完整能力信息。`fetchBalance()` 只用于 DeepSeek，其他适配器明确报告不支持。辅助请求支持 `ApiCancellation`。
+- `listModels()` 返回远端提供的模型字段，不承诺完整能力信息。`fetchBalance()` 由适配器的 `balanceUri` 决定是否可用：返回 null 时明确报告不支持。辅助请求支持 `ApiCancellation`。
+- 余额接口：DeepSeek `GET /user/balance`、Kimi `GET /v1/users/me/balance` 为官方文档接口；智谱 `GET /api/paas/v4/users/me/balance` 与 MiniMax `GET /account/query_balance`（在 `/v1` 之外）为旧版/未公开接口，字段按官方客户端与社区实测解析，可能随账号或 Key 类型变化。`AccountBalance` 统一为「可用标志 + 按币种的总/赠送/充值」，缺失字段归零。
 - `testConnection(model: ..., modelOverride: ..., cancellation: ...)` 发送一次简短的真实非流式请求，返回耗时和生成结果，不修改默认模型。请求可能产生服务商用量。
 - EOF 缺少结束标记、无效 JSON、网络失败、超时均为失败；服务端的长度上限、内容限制等通过 `finishReason` 保留。模块不自动重试、不记录密钥、不弹窗，也不管理系统后台保活。
 

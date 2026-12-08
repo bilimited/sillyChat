@@ -151,7 +151,10 @@ class ChatImages {
       imageForId: reference,
     );
     if (!messages.any((m) => m.parts.any((p) => p is api.ImagePart))) return;
-    final resolved = await resolveChatModel(ref);
+    final resolved = await resolveChatModel(
+      ref,
+      selection: conversation.modelSelection,
+    );
     checkCapability(
       messages,
       resolved.client,

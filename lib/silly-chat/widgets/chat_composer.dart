@@ -20,6 +20,7 @@ class ChatComposer extends StatelessWidget {
     this.focusNode,
     this.references,
     this.secondaryAction,
+    this.modelButton,
   });
 
   final TextEditingController controller;
@@ -34,6 +35,9 @@ class ChatComposer extends StatelessWidget {
   final FocusNode? focusNode;
   final Widget? references;
   final Widget? secondaryAction;
+
+  /// 下半部分左侧的模型入口，由聊天页面构造。
+  final Widget? modelButton;
 
   @override
   Widget build(BuildContext context) {
@@ -98,85 +102,97 @@ class ChatComposer extends StatelessWidget {
                   side: BorderSide(color: colors.outlineVariant),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  padding: const EdgeInsets.fromLTRB(14, 14, 8, 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (onAddWorkspaceFile != null)
-                        PopupMenuButton<String>(
-                          key: const ValueKey('add-chat-images'),
-                          tooltip: '添加附件',
-                          enabled: enabled && !busy,
-                          icon: const Icon(Icons.add_photo_alternate_outlined),
-                          onSelected: (source) {
-                            if (source == 'gallery') {
-                              onAddImages?.call();
-                            } else {
-                              onAddWorkspaceFile!();
-                            }
-                          },
-                          itemBuilder:
-                              (_) => [
-                                if (onAddImages != null)
-                                  const PopupMenuItem(
-                                    value: 'gallery',
-                                    child: Text('从相册上传'),
-                                  ),
-                                const PopupMenuItem(
-                                  value: 'workspace',
-                                  child: Text('从工作空间上传'),
-                                ),
-                              ],
-                        )
-                      else if (onAddImages != null)
-                        IconButton(
-                          key: const ValueKey('add-chat-images'),
-                          tooltip: '添加图片',
-                          onPressed: enabled && !busy ? onAddImages : null,
-                          icon: const Icon(Icons.add_photo_alternate_outlined),
-                        ),
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('chat-input'),
-                          controller: controller,
-                          focusNode: focusNode,
-                          enabled: enabled,
-                          readOnly: busy,
-                          minLines: 1,
-                          maxLines: compact ? 3 : 6,
-                          keyboardType: TextInputType.multiline,
-                          textInputAction: TextInputAction.newline,
-                          decoration: InputDecoration(
-                            hintText: enabled ? '输入消息…' : '请先选择角色或助手',
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            disabledBorder: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 10,
-                            ),
+                      TextField(
+                        key: const ValueKey('chat-input'),
+                        controller: controller,
+                        focusNode: focusNode,
+                        enabled: enabled,
+                        readOnly: busy,
+                        minLines: 2,
+                        maxLines: compact ? 3 : 6,
+                        textAlignVertical: TextAlignVertical.top,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        decoration: InputDecoration(
+                          hintText: enabled ? '输入消息…' : '请先选择角色或助手',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.only(
+                            top: 2,
+                            bottom: 4,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      if (secondaryAction != null) ...[
-                        secondaryAction!,
-                        const SizedBox(width: 4),
-                      ],
-                      IconButton.filled(
-                        key: const ValueKey('send-message'),
-                        tooltip: busy ? '正在保存' : '发送消息（Ctrl+Enter）',
-                        onPressed: canSend ? onSend : null,
-                        icon:
-                            busy
-                                ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                                : const Icon(Icons.arrow_upward_rounded),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: modelButton ?? const SizedBox.shrink(),
+                            ),
+                          ),
+                          if (secondaryAction != null) ...[
+                            secondaryAction!,
+                            const SizedBox(width: 2),
+                          ],
+                          if (onAddWorkspaceFile != null)
+                            PopupMenuButton<String>(
+                              key: const ValueKey('add-chat-images'),
+                              tooltip: '添加附件',
+                              enabled: enabled && !busy,
+                              icon: const Icon(Icons.add_rounded),
+                              onSelected: (source) {
+                                if (source == 'gallery') {
+                                  onAddImages?.call();
+                                } else {
+                                  onAddWorkspaceFile!();
+                                }
+                              },
+                              itemBuilder:
+                                  (_) => [
+                                    if (onAddImages != null)
+                                      const PopupMenuItem(
+                                        value: 'gallery',
+                                        child: Text('从相册上传'),
+                                      ),
+                                    const PopupMenuItem(
+                                      value: 'workspace',
+                                      child: Text('从工作空间上传'),
+                                    ),
+                                  ],
+                            )
+                          else if (onAddImages != null)
+                            IconButton(
+                              key: const ValueKey('add-chat-images'),
+                              tooltip: '添加图片',
+                              onPressed: enabled && !busy ? onAddImages : null,
+                              icon: const Icon(Icons.add_rounded),
+                            ),
+                          const SizedBox(width: 4),
+                          IconButton.filled(
+                            key: const ValueKey('send-message'),
+                            tooltip: busy ? '正在保存' : '发送消息（Ctrl+Enter）',
+                            onPressed: canSend ? onSend : null,
+                            icon:
+                                busy
+                                    ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                    : const Icon(Icons.arrow_upward_rounded),
+                          ),
+                        ],
                       ),
                     ],
                   ),

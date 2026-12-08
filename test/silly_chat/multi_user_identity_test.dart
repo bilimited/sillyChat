@@ -268,7 +268,7 @@ void main() {
       expect(visible(), isEmpty);
       for (final id in ['legacy', 'empty']) {
         final migrated =
-            (await store.read('conversations', id, supportedVersions: {12}))!;
+            (await store.read('conversations', id, supportedVersions: {13}))!;
         expect(migrated['userCharacterId'], first.id);
         if (id == 'legacy')
           expect(migrated['nodes']['m']['sender']['userId'], first.id);

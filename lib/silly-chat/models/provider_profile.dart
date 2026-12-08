@@ -1,3 +1,4 @@
+import '../api/adapters/provider_adapter.dart' show AccountBalance;
 import '../api/api_config.dart';
 import '../api/model_descriptor.dart';
 import 'named_entity.dart';
@@ -60,7 +61,7 @@ class ProviderProfile extends NamedEntity {
   );
 }
 
-/// 从服务商定义、凭据状态和可重建缓存派生，不单独持久化。
+/// 从服务商定义、凭据状态、余额记录和可重建缓存派生，不单独持久化。
 class ProviderEntry extends NamedEntity {
   ProviderEntry({
     required this.profile,
@@ -68,6 +69,8 @@ class ProviderEntry extends NamedEntity {
     required Iterable<ModelDescriptor> models,
     this.refreshedAt,
     this.issue,
+    this.balance,
+    this.balanceAt,
   }) : models = List.unmodifiable(models),
        super(id: profile.id, name: profile.name);
   final ProviderProfile profile;
@@ -75,4 +78,8 @@ class ProviderEntry extends NamedEntity {
   final List<ModelDescriptor> models;
   final DateTime? refreshedAt;
   final String? issue;
+
+  /// 最近一次查询到的余额；null 表示尚未查询或服务商不提供。
+  final AccountBalance? balance;
+  final DateTime? balanceAt;
 }

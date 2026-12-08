@@ -133,4 +133,34 @@ class MinimaxAdapter extends ProviderAdapter {
   @override
   ResponseDecoder createDecoder() =>
       ChatCompletionsDecoder(adapterType: adapterType);
+
+  /// 余额接口挂在站点根路径（`/account/query_balance`），不在基础地址的 /v1 下。
+  @override
+  Uri? balanceUri(ApiConfig config) {
+    final base = Uri.parse(config.effectiveBaseUrl);
+    final path = base.path.replaceFirst(RegExp(r'/+v\d+$'), '');
+    return base.replace(path: '$path/account/query_balance');
+  }
+
+  /// 返回 `available_amount`、`cash_balance`、`voucher_balance`、
+  /// `credit_balance`、`owed_amount`。该接口未列入官方文档，仅按官方 CLI
+  /// 使用的字段解析；字段缺失时由 `formatAmount` 归零。
+  @override
+  AccountBalance decodeBalance(Map<String, dynamic> json) {
+    final total = parseAmount(json['available_amount']);
+    final granted =
+        (parseAmount(json['voucher_balance']) ?? 0) +
+        (parseAmount(json['credit_balance']) ?? 0);
+    return AccountBalance(
+      available: (total ?? 0) > 0,
+      entries: [
+        BalanceEntry(
+          currency: 'CNY',
+          total: formatAmount(json['available_amount']),
+          granted: granted.toStringAsFixed(2),
+          toppedUp: formatAmount(json['cash_balance']),
+        ),
+      ],
+    );
+  }
 }

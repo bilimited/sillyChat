@@ -7,6 +7,7 @@ import '../repositories/entity_repository.dart';
 import '../repositories/provider_repository.dart';
 import '../storage/credential_store.dart';
 import 'chat_connection.dart';
+import 'settings_notifier.dart';
 
 final providersProvider = AsyncNotifierProvider<
   ProviderProfileNotifier,
@@ -79,12 +80,14 @@ class ProviderProfileNotifier
       });
   Future<void> clearKey(String id) => _serial((repository, credentials) async {
     await credentials.delete(id);
+    await repository.clearBalance(id);
     await ref.read(chatConnectionsProvider).remove(id);
   });
   Future<void> delete(String id) => _serial((repository, credentials) async {
     if (id.startsWith('builtin_')) throw StateError('预装服务商不可删除');
     // 先撤销凭据，再删除定义；失败后可重试，不自动改写用途引用。
     await credentials.delete(id);
+    await repository.clearBalance(id);
     await ref.read(chatConnectionsProvider).remove(id);
     await repository.delete(id);
   });
@@ -178,5 +181,25 @@ class ProviderProfileNotifier
       }
       await repository.saveModels(current, models);
     });
+  }
+
+  /// 查询并保存余额。余额只是附加信息，失败时抛错但不改变服务商状态；
+  /// 后台调用（对话结束后的自动刷新）由调用方吞掉异常。
+  Future<AccountBalance> refreshBalance(
+    String id, {
+    ApiNetworkOptions? network,
+    ApiCancellation? cancellation,
+  }) async {
+    final options =
+        network ?? (await ref.read(settingsProvider.future)).network;
+    final connection = await resolve(
+      ModelRef(providerId: id, modelId: '_balance'),
+      options,
+    );
+    final balance = await connection.client.fetchBalance(
+      cancellation: cancellation,
+    );
+    await _serial((repository, _) async => repository.saveBalance(id, balance));
+    return balance;
   }
 }

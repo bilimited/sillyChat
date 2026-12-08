@@ -159,6 +159,10 @@ class DeepSeekAdapter extends ProviderAdapter {
   }
 
   @override
+  Uri? balanceUri(ApiConfig config) =>
+      Uri.parse('${config.effectiveBaseUrl}/user/balance');
+
+  @override
   AccountBalance decodeBalance(Map<String, dynamic> json) => AccountBalance(
     available: json['is_available'] as bool,
     entries: [

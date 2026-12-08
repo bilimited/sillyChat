@@ -122,4 +122,32 @@ class ZhipuAdapter extends ProviderAdapter {
   @override
   ResponseDecoder createDecoder() =>
       ChatCompletionsDecoder(adapterType: adapterType);
+
+  /// 旧版资源接口，未列入现行官方 API 参考，但对普通 API Key 有效；
+  /// 套餐（Coding Plan）用户的余额通常为 0，实际额度走套餐积分接口。
+  @override
+  Uri? balanceUri(ApiConfig config) =>
+      Uri.parse('${config.effectiveBaseUrl}/users/me/balance');
+
+  /// 返回 `balanceInfo{balance, giftBalance, voucherBalance}`，单位为元。
+  @override
+  AccountBalance decodeBalance(Map<String, dynamic> json) {
+    final info = json['balanceInfo'];
+    if (info is! Map<String, dynamic>) throw const FormatException('余额数据缺失');
+    final cash = parseAmount(info['balance']) ?? 0;
+    final gift = parseAmount(info['giftBalance']) ?? 0;
+    final voucher = parseAmount(info['voucherBalance']) ?? 0;
+    final total = cash + gift + voucher;
+    return AccountBalance(
+      available: total > 0,
+      entries: [
+        BalanceEntry(
+          currency: 'CNY',
+          total: total.toStringAsFixed(2),
+          granted: (gift + voucher).toStringAsFixed(2),
+          toppedUp: cash.toStringAsFixed(2),
+        ),
+      ],
+    );
+  }
 }

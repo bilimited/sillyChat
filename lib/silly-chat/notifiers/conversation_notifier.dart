@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/conversation.dart';
 import '../models/character.dart';
+import '../models/app_settings.dart';
 import '../repositories/conversation_repository.dart';
 import 'chat_notifier.dart';
 import 'character_notifier.dart';
@@ -61,6 +62,7 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
     String? characterId,
     String? userCharacterId,
     Iterable<String> lorebookIds = const [],
+    ModelSelection? modelSelection,
   }) async {
     await ref.read(charactersProvider.future);
     final userId =
@@ -75,6 +77,7 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
       lorebookIds: lorebookIds,
       createdAt: now,
       updatedAt: now,
+      modelSelection: modelSelection,
     );
     await ref.read(chatProvider(conversation.id).notifier).create(conversation);
     return conversation;
@@ -85,6 +88,7 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
     required String groupId,
     String? userCharacterId,
     Iterable<String> lorebookIds = const [],
+    ModelSelection? modelSelection,
   }) async {
     await ref.read(charactersProvider.future);
     final userId =
@@ -99,6 +103,7 @@ class ConversationNotifier extends AsyncNotifier<ConversationCatalog> {
       lorebookIds: lorebookIds,
       createdAt: now,
       updatedAt: now,
+      modelSelection: modelSelection,
     );
     await ref.read(chatProvider(conversation.id).notifier).create(conversation);
     return conversation;

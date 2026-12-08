@@ -7,6 +7,19 @@ enum ApiAdapterType {
   openaiChatCompletions,
   zhipu,
   minimax,
+  kimi,
+}
+
+/// 界面提示用；真实能力以适配器的 `balanceUri` 为准，两者由测试保持同步。
+extension ApiAdapterTypeBalance on ApiAdapterType {
+  bool get supportsBalance => switch (this) {
+    ApiAdapterType.deepseek ||
+    ApiAdapterType.zhipu ||
+    ApiAdapterType.minimax ||
+    ApiAdapterType.kimi => true,
+    ApiAdapterType.openaiResponses ||
+    ApiAdapterType.openaiChatCompletions => false,
+  };
 }
 
 class ApiNetworkOptions {

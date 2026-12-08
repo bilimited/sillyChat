@@ -42,6 +42,17 @@
         {"id": "MiniMax-M3.1-Flash", "name": "MiniMax-M3.1-Flash", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000, "maxOutputTokens": 524288, "reasoningEfforts": ["low", "medium", "high", "xhigh", "max"]},
         {"id": "MiniMax-M3", "name": "MiniMax-M3", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1000000}
       ]
+    },
+    {
+      "id": "builtin_kimi",
+      "name": "Kimi",
+      "adapterType": "kimi",
+      "baseUrl": "https://api.moonshot.cn/v1",
+      "models": [
+        {"id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1048576, "maxOutputTokens": 1048576, "reasoningEfforts": ["low", "high", "max"]},
+        {"id": "kimi-k3.1-pro-highspeed", "name": "Kimi K3.1 Pro 高速版", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1048576, "maxOutputTokens": 1048576, "reasoningEfforts": ["low", "high", "max"]},
+        {"id": "kimi-k3", "name": "Kimi K3", "supportsImages": true, "supportsTools": true, "supportsReasoning": true, "contextWindow": 1048576, "maxOutputTokens": 1048576, "reasoningEfforts": ["low", "high", "max"]}
+      ]
     }
   ]
 }

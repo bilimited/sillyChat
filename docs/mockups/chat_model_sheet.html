@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模型选择面板 · Material 3（滑块版）</title>
+<style>
+  /* ===== Material 3 色板：项目种子色 #587B9B 经 Flutter ColorScheme.fromSeed 实测生成 ===== */
+  .light {
+    --primary: #2D628B; --on-primary: #FFFFFF;
+    --primary-container: #CDE5FF; --on-primary-container: #001D32;
+    --secondary: #51606F; --on-secondary: #FFFFFF;
+    --secondary-container: #D4E4F6; --on-secondary-container: #0D1D2A;
+    --tertiary: #67587A; --tertiary-container: #EEDCFF; --on-tertiary-container: #221533;
+    --error: #BA1A1A; --error-container: #FFDAD6; --on-error-container: #410002;
+    --surface: #F7F9FF; --on-surface: #181C20;
+    --surface-container-lowest: #FFFFFF; --surface-container-low: #F1F4F9;
+    --surface-container: #EBEEF3; --surface-container-high: #E6E8EE;
+    --surface-container-highest: #E0E2E8;
+    --on-surface-variant: #42474E; --outline: #72787E; --outline-variant: #C2C7CF;
+    --scrim: rgba(0, 0, 0, .32);
+    --shadow: 0 8px 28px rgba(0, 0, 0, .16);
+    --state-layer: rgba(24, 28, 32, .08);
+    --state-layer-strong: rgba(24, 28, 32, .12);
+  }
+  .dark {
+    --primary: #9ACBFA; --on-primary: #003352;
+    --primary-container: #0A4A72; --on-primary-container: #CDE5FF;
+    --secondary: #B9C8DA; --on-secondary: #233240;
+    --secondary-container: #394857; --on-secondary-container: #D4E4F6;
+    --tertiary: #D2BFE7; --tertiary-container: #4F4061; --on-tertiary-container: #EEDCFF;
+    --error: #FFB4AB; --error-container: #93000A; --on-error-container: #FFDAD6;
+    --surface: #101418; --on-surface: #E0E2E8;
+    --surface-container-lowest: #0B0F12; --surface-container-low: #181C20;
+    --surface-container: #1C2024; --surface-container-high: #272A2E;
+    --surface-container-highest: #313539;
+    --on-surface-variant: #C2C7CF; --outline: #8C9198; --outline-variant: #42474E;
+    --scrim: rgba(0, 0, 0, .55);
+    --shadow: 0 8px 28px rgba(0, 0, 0, .5);
+    --state-layer: rgba(224, 226, 232, .08);
+    --state-layer-strong: rgba(224, 226, 232, .12);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: #1b1e22;
+    color: #e6e8ee;
+    font-family: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 28px 24px 56px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page-head { max-width: 980px; margin: 0 auto 24px; }
+  .page-head h1 { font-size: 20px; margin: 0 0 6px; font-weight: 600; }
+  .page-head p { margin: 0; font-size: 13px; color: #a9b0ba; line-height: 1.6; }
+  .page-head code { background: #262b31; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+  .stage { display: flex; gap: 40px; justify-content: center; flex-wrap: wrap; }
+  .col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .col > span { font-size: 12px; color: #8d949e; letter-spacing: .04em; }
+
+  /* ===== 手机外框 ===== */
+  .phone {
+    width: 390px; height: 820px;
+    border-radius: 44px;
+    background: var(--surface);
+    color: var(--on-surface);
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 0 0 10px #2b2f35, 0 24px 60px rgba(0,0,0,.45);
+    font-size: 14px;
+    isolation: isolate;
+  }
+
+  /* ===== 背景：模拟聊天页 ===== */
+  .chat-bg { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 44px 16px 0; }
+  .chat-top { display: flex; align-items: center; gap: 10px; height: 48px; }
+  .avatar { width: 32px; height: 32px; border-radius: 12px; background: var(--tertiary-container); }
+  .chat-top b { font-size: 16px; font-weight: 600; }
+  .bubble { max-width: 78%; padding: 10px 14px; border-radius: 18px; font-size: 14px; line-height: 1.5; margin-top: 12px; }
+  .bubble.ai { background: var(--surface-container-high); border-bottom-left-radius: 6px; }
+  .bubble.me { background: var(--primary-container); color: var(--on-primary-container); align-self: flex-end; border-bottom-right-radius: 6px; }
+  .composer {
+    margin: auto 0 18px; padding: 10px 14px; border-radius: 24px;
+    background: var(--surface-container-high); color: var(--on-surface-variant);
+    display: flex; align-items: center; justify-content: space-between; font-size: 14px;
+  }
+  .composer .chips { display: flex; gap: 10px; align-items: center; font-size: 12px; }
+  .scrim { position: absolute; inset: 0; background: var(--scrim); animation: scrim-in .3s ease both; }
+
+  /* ===== 底部面板 ===== */
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    max-height: 80%;
+    display: flex; flex-direction: column;
+    background: var(--surface-container-low);
+    border-radius: 28px 28px 0 0;
+    box-shadow: var(--shadow);
+    animation: sheet-in .44s cubic-bezier(.2, 0, 0, 1) both;
+  }
+  @keyframes sheet-in { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  .handle { width: 32px; height: 4px; border-radius: 2px; background: var(--outline-variant); margin: 12px auto 4px; flex: none; }
+
+  .sheet-head { display: flex; align-items: flex-start; gap: 12px; padding: 8px 8px 12px 24px; flex: none; }
+  .sheet-head .titles { flex: 1; min-width: 0; }
+  .sheet-head h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; }
+  .sheet-head .sub {
+    margin-top: 3px; font-size: 12px; line-height: 18px; color: var(--on-surface-variant);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: opacity .2s ease;
+  }
+  .icon-btn {
+    width: 40px; height: 40px; border-radius: 20px; border: 0; background: transparent;
+    color: var(--on-surface-variant); display: grid; place-items: center; cursor: pointer; flex: none;
+    transition: background-color .2s ease;
+  }
+  .icon-btn:hover { background: var(--surface-container-highest); }
+  .icon-btn:active { background: var(--state-layer-strong); }
+
+  .sheet-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 28px; }
+  .sheet-body::-webkit-scrollbar { width: 0; }
+
+  /* ===== 思考强度卡片 ===== */
+  .card {
+    background: var(--surface-container-lowest); border-radius: 20px;
+    padding: 14px 16px 10px;
+    animation: fade-up .42s cubic-bezier(.2, 0, 0, 1) .06s both;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; }
+  .card-head .label { font-size: 14px; font-weight: 600; }
+  .card-head .value-wrap { display: flex; align-items: baseline; gap: 6px; }
+  .card-head .value { font-size: 13px; color: var(--primary); font-weight: 600; transition: color .2s ease; }
+  .card-head .value-note { font-size: 11px; color: var(--on-surface-variant); }
+  .card-head .hint { font-size: 12px; color: var(--on-surface-variant); }
+
+  /* ---- 滑块 ---- */
+  .slider-zone {
+    overflow: hidden;
+    max-height: 96px; opacity: 1;
+    transition: max-height .3s cubic-bezier(.2, 0, 0, 1), opacity .2s ease, margin-top .3s;
+    margin-top: 8px;
+  }
+  .card.is-static .slider-zone { max-height: 0; opacity: 0; margin-top: 0; }
+
+  .slider {
+    position: relative; height: 40px; cursor: pointer;
+    touch-action: none; --p: .5;
+  }
+  .rail {
+    position: absolute; left: 12px; right: 12px; top: 50%; height: 6px;
+    transform: translateY(-50%); border-radius: 3px;
+    background: var(--surface-container-highest); overflow: hidden;
+  }
+  .rail .fill {
+    height: 100%; width: calc(var(--p) * 100%);
+    border-radius: 0 3px 3px 0;
+    background: var(--primary);
+    transition: width .26s cubic-bezier(.2, 0, 0, 1);
+  }
+  .slider.dragging .rail .fill { transition: none; }
+  .slider.dragging .thumb { transition: transform .18s ease, box-shadow .18s ease; }
+
+  .ticks { position: absolute; left: 12px; right: 12px; top: 50%; height: 6px; transform: translateY(-50%); pointer-events: none; }
+  .ticks i {
+    position: absolute; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+    border-radius: 50%; background: var(--outline);
+    transition: background-color .2s ease;
+  }
+  .ticks i.done { background: var(--on-primary); }
+
+  .thumb {
+    position: absolute; top: 50%; left: 12px;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--primary);
+    transform: translate(-50%, -50%) scale(1);
+    transition: left .26s cubic-bezier(.2, 0, 0, 1), transform .18s ease;
+  }
+  .thumb::after {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    box-shadow: 0 0 0 10px var(--primary); opacity: 0;
+    transition: opacity .2s ease;
+  }
+  .slider.dragging .thumb { transform: translate(-50%, -50%) scale(1.12); }
+  .slider.dragging .thumb::after { opacity: .12; }
+
+  /* 标签行与轨道共用同一坐标系：左右各内缩 12dp（= 拇指半径），首尾标签才不会被裁 */
+  .labels { position: relative; height: 16px; margin: 2px 12px 6px; transition: opacity .14s ease; }
+  .labels.swapping { opacity: 0; }
+  .labels span {
+    position: absolute; top: 0; transform: translateX(-50%);
+    font-size: 11px; line-height: 16px; color: var(--on-surface-variant);
+    transition: color .2s ease, opacity .2s ease;
+    white-space: nowrap;
+  }
+  .labels span:first-child,
+  .labels span:last-child { transform: translateX(-50%); }
+  .labels span.active { color: var(--on-surface); font-weight: 600; }
+
+  /* ===== 列表 ===== */
+  .section-title {
+    display: flex; align-items: center; gap: 8px;
+    padding: 20px 8px 8px;
+    font-size: 12px; font-weight: 600; color: var(--on-surface-variant);
+  }
+  .section-title .count { margin-left: auto; font-weight: 400; opacity: .85; }
+  .section-title img { border-radius: 5px; }
+
+  .group { background: var(--surface-container-lowest); border-radius: 20px; overflow: hidden; }
+
+  .row {
+    position: relative;
+    display: flex; align-items: center; gap: 12px;
+    min-height: 60px; padding: 10px 16px; cursor: pointer;
+    background: transparent;
+    transition: background-color .22s cubic-bezier(.2, 0, 0, 1);
+    animation: fade-up .36s cubic-bezier(.2, 0, 0, 1) both;
+  }
+  .group .row + .row::before {
+    content: ''; position: absolute; left: 16px; right: 16px; top: 0;
+    border-top: 1px solid var(--outline-variant);
+  }
+  .row::after {
+    content: ''; position: absolute; inset: 0; background: var(--on-surface);
+    opacity: 0; transition: opacity .18s ease; pointer-events: none;
+  }
+  @media (hover: hover) { .row:hover::after { opacity: .05; } }
+  .row:active::after { opacity: .09; }
+
+  .row[aria-selected="true"] { background: var(--secondary-container); }
+  .row[aria-selected="true"] .name { color: var(--on-secondary-container); }
+  .row[aria-selected="true"] .meta { color: var(--on-secondary-container); opacity: .8; }
+  .row[aria-selected="true"] .caps { color: var(--on-secondary-container); opacity: .75; }
+
+  .row .lead { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-container-high); flex: none; color: var(--on-surface-variant); }
+  .row .lead.tint { background: var(--primary-container); color: var(--on-primary-container); }
+  .row[aria-selected="true"] .lead.tint { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .row .lead svg { width: 20px; height: 20px; }
+  .row .text { flex: 1; min-width: 0; }
+  .row .name { font-size: 15px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s ease; }
+  .row .meta { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s ease, opacity .2s ease; }
+  .caps { display: flex; gap: 6px; color: var(--on-surface-variant); flex: none; transition: color .2s ease, opacity .2s ease; }
+  .caps svg { width: 16px; height: 16px; }
+
+  .tick-slot { width: 22px; height: 22px; flex: none; display: grid; place-items: center; }
+  .tick {
+    width: 22px; height: 22px; border-radius: 11px;
+    display: grid; place-items: center; background: var(--primary); color: var(--on-primary);
+    transform: scale(0); opacity: 0;
+    transition: transform .24s cubic-bezier(.34, 1.4, .64, 1), opacity .16s ease;
+  }
+  .tick svg { width: 13px; height: 13px; }
+  .row[aria-selected="true"] .tick { transform: scale(1); opacity: 1; }
+
+  .row.default-row { border-radius: 20px; }
+  .row.default-row::before { display: none; }
+
+  /* ===== 说明 ===== */
+  .notes { max-width: 980px; margin: 40px auto 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .note { background: #23272c; border: 1px solid #30353b; border-radius: 14px; padding: 14px 16px; }
+  .note h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #e6e8ee; }
+  .note p { margin: 0; font-size: 12.5px; line-height: 1.65; color: #a9b0ba; }
+</style>
+</head>
+<body>
+  <div class="page-head">
+    <h1>模型选择面板 · Material 3（保留滑块 + 动效）</h1>
+    <p>可交互：拖动或点击滑块切换思考强度，点击模型切换绑定。配色为项目种子色 <code>#587B9B</code> 经 Flutter <code>ColorScheme.fromSeed</code> 实测生成。</p>
+  </div>
+
+  <div class="stage">
+    <div class="col"><div class="phone light" id="phone-light"></div><span>浅色</span></div>
+    <div class="col"><div class="phone dark" id="phone-dark"></div><span>深色</span></div>
+  </div>
+
+  <div class="notes">
+    <div class="note">
+      <h3>滑块重做，而不是删掉</h3>
+      <p>轨道 6dp 双色（已选 primary / 未选 surfaceContainerHighest），档位点 4dp 嵌在轨道上、已过的点转白；拇指 22dp，拖动时放大 1.12 并透出 12% 光晕，回弹用 cubic-bezier(.34,1.4,.64,1)。</p>
+    </div>
+    <div class="note">
+      <h3>标签对齐：治原版的老毛病</h3>
+      <p>标签绝对定位，锚点与拇指行程共用一条坐标轴（左右各内缩 12dp = 拇指半径），所以“关闭/低/高/最大”精确落在对应档位上，不再靠 Expanded 均分去猜，也不会和轨道错位。</p>
+    </div>
+    <div class="note">
+      <h3>拖动跟手，松手落盘</h3>
+      <p>拖动时填充与拇指去掉过渡（跟手不拖影），松手恢复 260ms 动画并提交，对应 Flutter 的 onChanged / onChangeEnd 两段语义。</p>
+    </div>
+    <div class="note">
+      <h3>选中态动效</h3>
+      <p>整行 secondaryContainer 底色 220ms 渐变，对勾从 scale(0) 弹到 1（带回弹）；同时文字、副标题、能力图标颜色一起过渡，避免“色块先到、文字后到”的割裂感。</p>
+    </div>
+    <div class="note">
+      <h3>层级与入场</h3>
+      <p>面板上移 32dp + 淡入 440ms；卡片延迟 60ms 跟进；列表行按序 30ms 递增浮现。服务商分组卡片化，分隔线用伪元素绘制，换底色时不会跟着变色。</p>
+    </div>
+    <div class="note">
+      <h3>能力不可用 / 切换模型</h3>
+      <p>模型无档位或只有一档时，滑块区用 max-height + opacity 收起（非 display:none，保留过渡），改为一行说明；切换模型导致档位重建时标签先淡出再淡入。</p>
+    </div>
+  </div>
+
+<script>
+const ICON = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  tune: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.4"/><path d="M21 15l-4.5-4.5L7 20"/></svg>',
+  tools: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4M13.5 6l-3 12"/></svg>',
+  reason: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>',
+};
+
+const EFFORT_LABEL = { none: '关闭', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大' };
+
+const PROVIDERS = [
+  { id: 'builtin_deepseek', name: 'DeepSeek', logo: 'deepseek', models: [
+    { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', images: true, tools: true, reasoning: true, ctx: '1M', efforts: ['none', 'low', 'high', 'max'] },
+    { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', images: false, tools: true, reasoning: true, ctx: '1M', efforts: ['none', 'low', 'high', 'max'] },
+  ]},
+  { id: 'builtin_zhipu', name: '智谱 AI', logo: 'zhipu', models: [
+    { id: 'glm-5.4', name: 'GLM-5.4', images: true, tools: true, reasoning: true, ctx: '1M', efforts: ['low', 'high', 'max'] },
+    { id: 'glm-5.3', name: 'GLM-5.3', images: false, tools: true, reasoning: true, ctx: '1M', efforts: ['low', 'high', 'max'] },
+    { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', images: true, tools: true, reasoning: true, ctx: '1M', efforts: ['low', 'high', 'max'] },
+  ]},
+  { id: 'builtin_kimi', name: 'Kimi', logo: 'kimi', models: [
+    { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', images: true, tools: true, reasoning: true, ctx: '1M', efforts: ['low', 'high', 'max'] },
+    { id: 'kimi-k3', name: 'Kimi K3', images: true, tools: true, reasoning: true, ctx: '1M', efforts: ['low', 'high', 'max'] },
+  ]},
+];
+
+const DEFAULT_MODEL = { providerId: 'builtin_zhipu', modelId: 'glm-5.3-flash' };
+let state = null; // null = 跟随默认模型
+
+const findModel = (ref) => {
+  const p = PROVIDERS.find((x) => x.id === ref.providerId);
+  return p ? { provider: p, model: p.models.find((m) => m.id === ref.modelId) } : null;
+};
+const effectiveRef = () => state?.model ?? DEFAULT_MODEL;
+const capsHTML = (m) => `<span class="caps">${m.images ? ICON.image : ''}${m.tools ? ICON.tools : ''}${m.reasoning ? ICON.reason : ''}</span>`;
+
+/* ---------- 结构只建一次，之后只改状态，动画才能连续 ---------- */
+function sheetHTML() {
+  const groups = PROVIDERS.map((p, pi) => `
+    <div class="section-title">
+      <img src="../../assets/provider_logos/${p.logo}.png" width="18" height="18" onerror="this.remove()" />
+      ${p.name}<span class="count">${p.models.length} 个模型</span>
+    </div>
+    <div class="group">
+      ${p.models.map((m, i) => `
+        <div class="row" data-provider="${p.id}" data-model="${m.id}" aria-selected="false" style="animation-delay:${120 + pi * 40 + i * 30}ms">
+          <span class="text">
+            <div class="name">${m.name}</div>
+            <div class="meta">${m.id}${m.ctx ? ' · ' + m.ctx + ' 上下文' : ''}</div>
+          </span>
+          ${capsHTML(m)}
+          <span class="tick-slot"><span class="tick">${ICON.check}</span></span>
+        </div>`).join('')}
+    </div>`).join('');
+
+  return `
+    <div class="chat-bg">
+      <div class="chat-top"><span class="avatar"></span><b>林深</b></div>
+      <div class="bubble ai">今天想聊点什么？</div>
+      <div class="bubble me">帮我把这段设定整理成提纲。</div>
+      <div class="composer"><span>输入消息…</span><span class="chips" data-composer-model></span></div>
+    </div>
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div class="handle"></div>
+      <div class="sheet-head">
+        <div class="titles">
+          <h2>选择模型</h2>
+          <div class="sub" data-sub></div>
+        </div>
+        <button class="icon-btn" title="完成" aria-label="关闭">${ICON.close}</button>
+      </div>
+      <div class="sheet-body">
+        <div class="card" data-card>
+          <div class="card-head">
+            <span class="label">思考强度</span>
+            <span class="value-wrap">
+              <span class="value" data-value></span>
+              <span class="value-note" data-value-note>默认</span>
+              <span class="hint" data-hint hidden></span>
+            </span>
+          </div>
+          <div class="slider-zone">
+            <div class="slider" data-slider>
+              <div class="rail"><div class="fill"></div></div>
+              <div class="ticks" data-ticks></div>
+              <div class="thumb"></div>
+            </div>
+            <div class="labels" data-labels></div>
+          </div>
+        </div>
+
+        <div class="section-title">当前会话</div>
+        <div class="row default-row" data-default="1" aria-selected="true" style="animation-delay:80ms">
+          <span class="lead tint">${ICON.tune}</span>
+          <span class="text">
+            <div class="name">跟随默认模型</div>
+            <div class="meta" data-default-meta></div>
+          </span>
+          <span class="tick-slot"><span class="tick">${ICON.check}</span></span>
+        </div>
+
+        ${groups}
+      </div>
+    </div>`;
+}
+
+const views = ['phone-light', 'phone-dark'].map((id) => {
+  const root = document.getElementById(id);
+  root.innerHTML = sheetHTML();
+  const q = (s) => root.querySelector(s);
+  return {
+    root,
+    sub: q('[data-sub]'),
+    value: q('[data-value]'),
+    note: q('[data-value-note]'),
+    hint: q('[data-hint]'),
+    card: q('[data-card]'),
+    slider: q('[data-slider]'),
+    fill: q('.rail .fill'),
+    thumb: q('.thumb'),
+    ticks: q('[data-ticks]'),
+    labels: q('[data-labels]'),
+    defaultRow: q('[data-default]'),
+    defaultMeta: q('[data-default-meta]'),
+    composerModel: q('[data-composer-model]'),
+    rows: Array.from(root.querySelectorAll('.row[data-model]')),
+  };
+});
+
+function updateView(v, { animateLabels = false } = {}) {
+  const eff = findModel(effectiveRef());
+  const efforts = eff.model.efforts ?? [];
+  const adjustable = efforts.length > 1;
+  const selected = state?.reasoningEffort ?? null;
+  const index = selected && efforts.includes(selected) ? efforts.indexOf(selected) : Math.floor(efforts.length / 2);
+
+  v.sub.textContent = state === null
+    ? `跟随默认 · ${eff.model.name}`
+    : `${eff.provider.name} · ${eff.model.name}`;
+  v.composerModel.textContent = eff.model.name + '  ▾';
+  v.defaultMeta.textContent = `${findModel(DEFAULT_MODEL).model.name} · 在设置中修改`;
+
+  v.card.classList.toggle('is-static', !adjustable);
+  v.value.hidden = !adjustable;
+  v.note.hidden = !adjustable || selected !== null;
+  v.hint.hidden = adjustable;
+  if (!adjustable) {
+    v.hint.textContent = efforts.length === 0 ? '该模型不支持调整' : '该模型只有单一档位';
+  } else {
+    v.value.textContent = EFFORT_LABEL[efforts[index]] ?? efforts[index];
+  }
+
+  const sig = `${eff.model.id}:${efforts.join(',')}`;
+  if (sig !== v._sig) {
+    const at = (i) => (efforts.length === 1 ? 0 : i / (efforts.length - 1)) * 100;
+    v.ticks.innerHTML = efforts.map((e, i) => `<i style="left:${at(i)}%" data-i="${i}"></i>`).join('');
+    v.labels.innerHTML = efforts.map((e, i) => `<span style="left:${at(i)}%" data-i="${i}">${EFFORT_LABEL[e] ?? e}</span>`).join('');
+    v._sig = sig;
+  }
+
+  const p = efforts.length > 1 ? index / (efforts.length - 1) : 0;
+  v.slider.style.setProperty('--p', p.toFixed(4));
+  v.thumb.style.left = `calc(12px + ${p} * (100% - 24px))`;
+  Array.from(v.ticks.children).forEach((el, i) => el.classList.toggle('done', i <= index));
+  Array.from(v.labels.children).forEach((el, i) => el.classList.toggle('active', i === index));
+
+  const cur = effectiveRef();
+  for (const row of v.rows) {
+    row.setAttribute('aria-selected', String(
+      state !== null && row.dataset.provider === cur.providerId && row.dataset.model === cur.modelId));
+  }
+  v.defaultRow.setAttribute('aria-selected', String(state === null));
+
+  if (animateLabels) {
+    v.labels.classList.add('swapping');
+    setTimeout(() => v.labels.classList.remove('swapping'), 140);
+  }
+}
+
+function updateAll(opts) {
+  views.forEach((v) => updateView(v, opts));
+}
+
+/* ---------- 滑块：拖动跟手，松手落盘 ---------- */
+views.forEach((v) => {
+  let dragging = false;
+  let pendingIndex = null;
+
+  const effortsNow = () => findModel(effectiveRef()).model.efforts ?? [];
+
+  const indexFromEvent = (clientX) => {
+    const efforts = effortsNow();
+    if (efforts.length < 2) return null;
+    const rect = v.slider.getBoundingClientRect();
+    const usable = rect.width - 24;
+    const local = Math.min(Math.max(clientX - rect.left - 12, 0), usable);
+    return Math.round((local / usable) * (efforts.length - 1));
+  };
+
+  const preview = (index) => {
+    const efforts = effortsNow();
+    pendingIndex = index;
+    const p = index / (efforts.length - 1);
+    v.slider.style.setProperty('--p', p.toFixed(4));
+    v.thumb.style.left = `calc(12px + ${p} * (100% - 24px))`;
+    v.value.textContent = EFFORT_LABEL[efforts[index]] ?? efforts[index];
+    v.note.hidden = true;
+    Array.from(v.ticks.children).forEach((el, i) => el.classList.toggle('done', i <= index));
+    Array.from(v.labels.children).forEach((el, i) => el.classList.toggle('active', i === index));
+  };
+
+  v.slider.addEventListener('pointerdown', (e) => {
+    const idx = indexFromEvent(e.clientX);
+    if (idx === null) return;
+    dragging = true;
+    v.slider.classList.add('dragging');
+    v.slider.setPointerCapture(e.pointerId);
+    preview(idx);
+  });
+  v.slider.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const idx = indexFromEvent(e.clientX);
+    if (idx !== null && idx !== pendingIndex) preview(idx);
+  });
+  v.slider.addEventListener('pointerup', () => {
+    if (!dragging) return;
+    dragging = false;
+    v.slider.classList.remove('dragging');
+    const efforts = effortsNow();
+    if (pendingIndex !== null) {
+      state = { model: { ...effectiveRef() }, reasoningEffort: efforts[pendingIndex] };
+      pendingIndex = null;
+      updateAll();
+    }
+  });
+  v.slider.addEventListener('pointercancel', () => {
+    dragging = false;
+    v.slider.classList.remove('dragging');
+    pendingIndex = null;
+    updateAll();
+  });
+
+  v.root.addEventListener('click', (e) => {
+    if (e.target.closest('[data-slider]')) return;
+    if (e.target.closest('[data-default]')) { state = null; return updateAll({ animateLabels: true }); }
+    const row = e.target.closest('[data-model]');
+    if (!row) return;
+    const found = findModel({ providerId: row.dataset.provider, modelId: row.dataset.model });
+    const options = found.model.efforts ?? [];
+    const keep = state?.reasoningEffort;
+    const effort = keep && options.includes(keep) ? keep : options[0] ?? null;
+    state = { model: { providerId: row.dataset.provider, modelId: row.dataset.model }, reasoningEffort: effort };
+    updateAll({ animateLabels: true });
+  });
+});
+
+updateAll();
+</script>
+</body>
+</html>
