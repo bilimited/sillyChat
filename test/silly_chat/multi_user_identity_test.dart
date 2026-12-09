@@ -494,7 +494,10 @@ void main() {
           .onSelected(chat.id);
       await tester.pump();
       await _settleIo(tester);
-      expect(find.text('原身份的聊天记录'), findsOneWidget);
+      expect(
+        find.textContaining('原身份的聊天记录', findRichText: true),
+        findsOneWidget,
+      );
       var switched = false;
       final switching = container
           .read(charactersProvider.notifier)
@@ -502,7 +505,7 @@ void main() {
           .then((_) => switched = true);
       await _settleIo(tester, completed: () => switched);
       await switching;
-      expect(find.text('原身份的聊天记录'), findsNothing);
+      expect(find.textContaining('原身份的聊天记录', findRichText: true), findsNothing);
       expect(
         tester.widget<ChatPage>(find.byType(ChatPage)).conversationId,
         isNull,

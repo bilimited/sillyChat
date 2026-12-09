@@ -35,6 +35,7 @@ class MessageContent extends StatelessWidget {
     onTap: onTap,
     onTapLink: onTapLink,
     onAddShortcut: onAddShortcut,
+    isStreaming: message.state == MessageState.incomplete,
   );
   Widget _reasoning(BuildContext context, String text) =>
       text.isEmpty

@@ -36,7 +36,7 @@ Use the README's Flutter 3.47.9 setup (bundles Dart 3.13.7); `pubspec.yaml` requ
 - `flutter build windows --release`: build Windows with Visual Studio tooling installed.
 
 ## Coding Style & Naming Conventions
-Use two-space indentation, `UpperCamelCase` classes/components, and `lowerCamelCase` members. Name new Dart files `snake_case.dart`. Messages are rendered in Dart (`flutter_markdown_plus`) — there is no JS/WebView rendering path to maintain. No active Flutter lint preset or formatter config is wired up. Keep the existing `flutter_example` package name and handwritten JSON serialization.
+Use two-space indentation, `UpperCamelCase` classes/components, and `lowerCamelCase` members. Name new Dart files `snake_case.dart`. Messages are rendered in Dart by the in-tree renderer in `lib/silly-chat/widgets/markdown/` (vendored from flow_ui, MIT) — there is no JS/WebView rendering path and no third-party markdown package. `widgets/markdown/` holds only generic Markdown; file references, previews and chat styling stay in `widgets/markdown_document.dart` and `widgets/message_markdown.dart`. No active Flutter lint preset or formatter config is wired up. Keep the existing `flutter_example` package name and handwritten JSON serialization.
 
 ## Testing Guidelines
 Use `flutter_test` with descriptive `*_test.dart` files under `test/silly_chat/`. No coverage threshold is configured. Add focused regression tests for behavior changes, and manually verify the affected Android/desktop flows (chat rendering, editing, themes) as applicable.

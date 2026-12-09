@@ -2,18 +2,15 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:markdown/markdown.dart' as md;
 
 import '../../models/file_reference.dart';
 import '../../models/workspace_file.dart';
 import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
-import '../../widgets/file_reference/file_reference_view.dart';
 import '../../widgets/file_reference/html_file_view.dart';
-import '../../widgets/file_reference/open_file_reference.dart';
+import '../../widgets/markdown_document.dart';
 import '../../widgets/workspace_image.dart';
 
 class WorkspaceEditorPage extends ConsumerStatefulWidget {
@@ -336,30 +333,15 @@ class _WorkspaceEditorPageState extends ConsumerState<WorkspaceEditorPage>
                               constraints: const BoxConstraints(maxWidth: 1000),
                               child:
                                   _preview
-                                      ? Markdown(
-                                        data: _controller.text,
-                                        selectable: true,
-                                        padding: const EdgeInsets.all(20),
-                                        extensionSet:
-                                            md.ExtensionSet.gitHubFlavored,
-                                        inlineSyntaxes: [FileReferenceSyntax()],
-                                        builders: {
-                                          'file-preview': FilePreviewBuilder(),
-                                        },
-                                        imageBuilder: buildMarkdownFileImage,
-                                        onTapLink: (_, href, _) {
-                                          if (href == null) return;
-                                          final target = FileReference.tryParse(
-                                            href,
-                                            uriEncoded: true,
-                                          );
-                                          if (target != null) {
-                                            openFileReference(
-                                              context,
-                                              target.value,
-                                            );
-                                          }
-                                        },
+                                      ? SelectionArea(
+                                        child: MarkdownDocument(
+                                          content: _controller.text,
+                                          padding: const EdgeInsets.all(20),
+                                          style:
+                                              Theme.of(
+                                                context,
+                                              ).textTheme.bodyMedium,
+                                        ),
                                       )
                                       : TextField(
                                         key: const ValueKey(

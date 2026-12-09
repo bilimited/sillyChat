@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:markdown/markdown.dart' as md;
 
 import '../../models/file_reference.dart';
 import '../../notifiers/file_reference_notifier.dart';
@@ -31,19 +29,6 @@ Widget buildMarkdownFileImage(Uri uri, String? title, String? alt) {
     }
   }
   return Text('[无法预览的引用：${alt?.isNotEmpty == true ? alt : uri}]');
-}
-
-class FilePreviewBuilder extends MarkdownElementBuilder {
-  @override
-  Widget? visitElementAfterWithContext(
-    BuildContext context,
-    md.Element element,
-    TextStyle? preferredStyle,
-    TextStyle? parentStyle,
-  ) => FileReferencePreview(
-    reference: element.attributes['target']!,
-    label: element.textContent,
-  );
 }
 
 class FileReferencePreview extends ConsumerWidget {
