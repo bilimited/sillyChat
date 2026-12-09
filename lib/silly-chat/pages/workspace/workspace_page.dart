@@ -17,10 +17,18 @@ class WorkspacePage extends ConsumerStatefulWidget {
     super.key,
     this.selectFile = false,
     this.selectDirectory = false,
+    this.embedded = false,
+    this.onExpand,
   });
 
   final bool selectFile;
   final bool selectDirectory;
+
+  /// 嵌入侧边栏等容器时省略页面骨架，只保留浏览与操作区域。
+  final bool embedded;
+
+  /// 嵌入式模式下进入完整页面的入口；为空时不显示。
+  final VoidCallback? onExpand;
 
   @override
   ConsumerState<WorkspacePage> createState() => _WorkspacePageState();
@@ -30,9 +38,16 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   bool get _choosing => widget.selectFile || widget.selectDirectory;
   String _path = '.';
   bool _busy = false;
-  bool _grid = true;
+  late bool _grid;
   bool _selecting = false;
   final Set<String> _selected = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // 侧边栏较窄，列表比网格更易读。
+    _grid = !widget.embedded;
+  }
 
   void _toggleSelection(WorkspaceEntry entry) {
     if (_busy || _choosing) return;
@@ -543,6 +558,15 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     ref.watch(workspaceProvider);
     final clipboard = ref.read(workspaceProvider.notifier).clipboard;
     final listing = ref.watch(workspaceDirectoryProvider(_path));
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _embeddedHeader(),
+          Expanded(child: _content(clipboard, listing)),
+        ],
+      );
+    }
     return PopScope(
       canPop: _path == '.' && !_busy && !_selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -570,53 +594,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 ? (widget.selectDirectory ? '选择目标文件夹' : '从创作空间选择文件')
                 : '创作空间',
           ),
-          actions: [
-            if (widget.selectDirectory)
-              TextButton(
-                onPressed:
-                    _busy || !listing.hasValue
-                        ? null
-                        : () => Navigator.pop(context, _path),
-                child: const Text('选择此文件夹'),
-              ),
-            IconButton(
-              tooltip: _grid ? '列表显示' : '网格显示',
-              onPressed: () => setState(() => _grid = !_grid),
-              icon: Icon(
-                _grid ? Icons.view_list_outlined : Icons.grid_view_outlined,
-              ),
-            ),
-            IconButton(
-              tooltip: '刷新',
-              onPressed:
-                  _busy
-                      ? null
-                      : () => ref.read(workspaceProvider.notifier).refresh(),
-              icon: const Icon(Icons.refresh),
-            ),
-            if (!_choosing && !_selecting)
-              PopupMenuButton<String>(
-                tooltip: '新建或上传',
-                enabled: !_busy,
-                icon: const Icon(Icons.add),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'file':
-                      _create(false);
-                    case 'folder':
-                      _create(true);
-                    case 'upload':
-                      _upload();
-                  }
-                },
-                itemBuilder:
-                    (_) => const [
-                      PopupMenuItem(value: 'file', child: Text('新建文件')),
-                      PopupMenuItem(value: 'folder', child: Text('新建文件夹')),
-                      PopupMenuItem(value: 'upload', child: Text('上传文件')),
-                    ],
-              ),
-          ],
+          actions: _actions(listing.asData?.value),
         ),
         body: SafeArea(
           child: Center(
@@ -626,76 +604,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _breadcrumbs(),
-                  if (!_choosing && (_selecting || clipboard != null))
-                    _selectionToolbar(clipboard, listing.asData?.value),
-                  if (_busy) const LinearProgressIndicator(),
-                  const Divider(height: 1),
-                  Expanded(
-                    child: listing.when(
-                      loading:
-                          () =>
-                              const Center(child: CircularProgressIndicator()),
-                      error:
-                          (error, _) => Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.folder_off_outlined,
-                                    size: 48,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    '无法读取此目录：$error',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  TextButton(
-                                    onPressed:
-                                        () =>
-                                            ref
-                                                .read(
-                                                  workspaceProvider.notifier,
-                                                )
-                                                .refresh(),
-                                    child: const Text('重试'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      data:
-                          (value) =>
-                              value.entries.isEmpty && value.issues.isEmpty
-                                  ? Center(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.drive_file_rename_outline,
-                                          size: 56,
-                                        ),
-                                        const SizedBox(height: 16),
-                                        Text(_choosing ? '此文件夹为空' : '在这里开始创作'),
-                                        const SizedBox(height: 8),
-                                        if (!_choosing)
-                                          const Text('新建文本或上传文件，整理小说与设定草稿。'),
-                                        const SizedBox(height: 16),
-                                        if (!_choosing)
-                                          FilledButton.tonal(
-                                            onPressed:
-                                                _busy
-                                                    ? null
-                                                    : () => _create(false),
-                                            child: const Text('新建文件'),
-                                          ),
-                                      ],
-                                    ),
-                                  )
-                                  : _listing(value),
-                    ),
-                  ),
+                  Expanded(child: _content(clipboard, listing)),
                 ],
               ),
             ),
@@ -704,6 +613,148 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
       ),
     );
   }
+
+  /// 页面 AppBar 与侧边栏紧凑头部共用的操作集合。
+  List<Widget> _actions(WorkspaceListing? listing, {bool compact = false}) {
+    Widget icon(String tooltip, IconData data, VoidCallback? onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          visualDensity: compact ? VisualDensity.compact : null,
+          icon: Icon(data, size: compact ? 20 : null),
+        );
+    return [
+      if (widget.selectDirectory)
+        TextButton(
+          onPressed:
+              _busy || listing == null
+                  ? null
+                  : () => Navigator.pop(context, _path),
+          child: const Text('选择此文件夹'),
+        ),
+      icon(
+        _grid ? '列表显示' : '网格显示',
+        _grid ? Icons.view_list_outlined : Icons.grid_view_outlined,
+        () => setState(() => _grid = !_grid),
+      ),
+      icon(
+        '刷新',
+        Icons.refresh,
+        _busy ? null : () => ref.read(workspaceProvider.notifier).refresh(),
+      ),
+      if (compact && widget.onExpand != null)
+        icon('打开完整创作空间', Icons.open_in_full, _busy ? null : widget.onExpand),
+      if (!_choosing && !_selecting)
+        PopupMenuButton<String>(
+          tooltip: '新建或上传',
+          enabled: !_busy,
+          icon: Icon(Icons.add, size: compact ? 20 : null),
+          onSelected: (value) {
+            switch (value) {
+              case 'file':
+                _create(false);
+              case 'folder':
+                _create(true);
+              case 'upload':
+                _upload();
+            }
+          },
+          itemBuilder:
+              (_) => const [
+                PopupMenuItem(value: 'file', child: Text('新建文件')),
+                PopupMenuItem(value: 'folder', child: Text('新建文件夹')),
+                PopupMenuItem(value: 'upload', child: Text('上传文件')),
+              ],
+        ),
+    ];
+  }
+
+  /// 侧边栏内的紧凑头部：面包屑与常用操作共用一行。
+  Widget _embeddedHeader() {
+    if (_selecting) {
+      return Row(
+        children: [
+          IconButton(
+            tooltip: '退出多选',
+            onPressed: _busy ? null : _exitSelection,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 20),
+          ),
+          Expanded(child: Text('已选择 ${_selected.length} 项')),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: _breadcrumbs()),
+        ..._actions(null, compact: true),
+      ],
+    );
+  }
+
+  /// 目录内容区域；页面与嵌入式两种骨架共用。
+  Widget _content(
+    WorkspaceClipboard? clipboard,
+    AsyncValue<WorkspaceListing> listing,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (!_choosing && (_selecting || clipboard != null))
+        _selectionToolbar(clipboard, listing.asData?.value),
+      if (_busy) const LinearProgressIndicator(),
+      const Divider(height: 1),
+      Expanded(
+        child: listing.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error:
+              (error, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.folder_off_outlined, size: 48),
+                      const SizedBox(height: 12),
+                      Text('无法读取此目录：$error', textAlign: TextAlign.center),
+                      TextButton(
+                        onPressed:
+                            () =>
+                                ref.read(workspaceProvider.notifier).refresh(),
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          data:
+              (value) =>
+                  value.entries.isEmpty && value.issues.isEmpty
+                      ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.drive_file_rename_outline,
+                              size: 56,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(_choosing ? '此文件夹为空' : '在这里开始创作'),
+                            const SizedBox(height: 8),
+                            if (!_choosing) const Text('新建文本或上传文件，整理小说与设定草稿。'),
+                            const SizedBox(height: 16),
+                            if (!_choosing)
+                              FilledButton.tonal(
+                                onPressed: _busy ? null : () => _create(false),
+                                child: const Text('新建文件'),
+                              ),
+                          ],
+                        ),
+                      )
+                      : _listing(value),
+        ),
+      ),
+    ],
+  );
 }
 
 String formatWorkspaceSize(int bytes) =>

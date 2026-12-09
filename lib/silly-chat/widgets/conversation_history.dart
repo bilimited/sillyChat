@@ -2,16 +2,50 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/character.dart';
-import '../models/conversation.dart';
 import '../models/chat_group.dart';
+import '../models/conversation.dart';
 import '../notifiers/character_notifier.dart';
-import '../notifiers/conversation_notifier.dart';
 import '../notifiers/chat_group_notifier.dart';
+import '../notifiers/conversation_notifier.dart';
+import 'app_menu.dart';
 import 'character_avatar.dart';
 import 'group_avatar.dart';
-import 'character_kind_switch.dart';
 import 'conversation_index_warning.dart';
 import 'conversation_issues_dialog.dart';
+
+/// 混合列表中的会话类型，仅用于筛选展示。
+enum _ChatType {
+  assistant('助手'),
+  roleplay('角色'),
+  group('群聊');
+
+  const _ChatType(this.label);
+
+  final String label;
+}
+
+/// 分组之间的排序方式。
+enum _HistorySort {
+  recent('按时间'),
+  category('按类别');
+
+  const _HistorySort(this.label);
+
+  final String label;
+}
+
+/// 同一角色或同一群聊下的会话，在混合列表中仍作为一个可展开分组。
+class _HistoryGroup {
+  _HistoryGroup({required this.key, required this.type, required this.id});
+
+  final String key;
+  final _ChatType type;
+  final String id;
+  final List<ConversationSummary> items = [];
+
+  /// 分组内会话已按更新时间降序，首项即最近一次会话。
+  DateTime get latest => items.first.updatedAt;
+}
 
 /// 导航使用摘要，不订阅或保活各会话的完整消息。
 class ConversationHistory extends ConsumerStatefulWidget {
@@ -34,8 +68,13 @@ class ConversationHistory extends ConsumerStatefulWidget {
 
 class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
   final _expandedGroups = <String>{};
+  final _selectedTypes = {..._ChatType.values};
+  final _menuController = MenuController();
+  var _sort = _HistorySort.recent;
   String? _openGroupId;
   static const _transitionDuration = Duration(milliseconds: 220);
+
+  bool get _filtered => _selectedTypes.length != _ChatType.values.length;
 
   Future<void> _reload() async {
     try {
@@ -48,49 +87,165 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
     }
   }
 
-  Widget _groupedList(
-    Map<String, List<ConversationSummary>> groups,
+  /// 助手、角色与群聊共用同一个列表，只按所选类型过滤。
+  List<_HistoryGroup> _buildGroups(
+    Iterable<ConversationSummary> items,
     Map<String, Character> characters,
-    Map<String, ChatGroup> chatGroups, {
-    required String tab,
-    required String emptyLabel,
-  }) {
-    if (groups.isEmpty) return Center(child: Text(emptyLabel));
+  ) {
+    final byKey = <String, _HistoryGroup>{};
+    for (final item in items) {
+      final _HistoryGroup group;
+      if (item.mode == ConversationMode.group) {
+        final id = item.groupId!;
+        group =
+            byKey['group:$id'] ??= _HistoryGroup(
+              key: 'group:$id',
+              type: _ChatType.group,
+              id: id,
+            );
+      } else {
+        final id = item.characterIds.single;
+        group =
+            byKey['character:$id'] ??= _HistoryGroup(
+              key: 'character:$id',
+              type:
+                  characters[id]?.kind == CharacterKind.assistant
+                      ? _ChatType.assistant
+                      : _ChatType.roleplay,
+              id: id,
+            );
+      }
+      group.items.add(item);
+    }
+    final groups = byKey.values.toList();
+    for (final group in groups) {
+      group.items.sort((a, b) {
+        final time = b.updatedAt.compareTo(a.updatedAt);
+        return time != 0 ? time : a.id.compareTo(b.id);
+      });
+    }
+    groups.sort((a, b) {
+      if (_sort == _HistorySort.category && a.type != b.type) {
+        return a.type.index.compareTo(b.type.index);
+      }
+      final time = b.latest.compareTo(a.latest);
+      return time != 0 ? time : a.key.compareTo(b.key);
+    });
+    return groups
+        .where((group) => _selectedTypes.contains(group.type))
+        .toList();
+  }
+
+  Widget _header(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 8, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '最近聊天',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          AppMenuAnchor(
+            controller: _menuController,
+            builder:
+                (context, controller) => IconButton(
+                  key: const ValueKey('history-filter'),
+                  tooltip: '筛选与排序',
+                  isSelected: controller.isOpen,
+                  onPressed:
+                      () =>
+                          controller.isOpen
+                              ? controller.close()
+                              : controller.open(),
+                  // 筛选生效时用圆点提示，避免与全部类型混淆。
+                  icon: Badge(
+                    isLabelVisible: _filtered,
+                    smallSize: 6,
+                    child: const Icon(Icons.tune_rounded, size: 20),
+                  ),
+                ),
+            items: _filterItems(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _filterItems() {
+    return [
+      const MenuSectionLabel('聊天类型'),
+      for (final type in _ChatType.values)
+        MenuCheckItem(
+          label: type.label,
+          value: _selectedTypes.contains(type),
+          onChanged:
+              (selected) => setState(() {
+                if (selected) {
+                  _selectedTypes.add(type);
+                } else {
+                  _selectedTypes.remove(type);
+                }
+              }),
+        ),
+      const Divider(height: 12),
+      const MenuSectionLabel('分组排序'),
+      for (final sort in _HistorySort.values)
+        MenuChoiceItem(
+          key: ValueKey('sort-${sort.name}'),
+          label: sort.label,
+          selected: sort == _sort,
+          onSelected: () => setState(() => _sort = sort),
+        ),
+      const SizedBox(height: 4),
+    ];
+  }
+
+  Widget _list(
+    List<_HistoryGroup> groups,
+    Map<String, Character> characters,
+    Map<String, ChatGroup> chatGroups,
+  ) {
+    if (groups.isEmpty) {
+      return Center(child: Text(_filtered ? '没有符合筛选条件的会话' : '还没有聊天会话'));
+    }
     return ListView(
-      key: PageStorageKey('$tab-history'),
+      key: const PageStorageKey('recent-history'),
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
-        for (final items in groups.values)
-          ..._groupTiles(items, characters, chatGroups),
+        for (final group in groups)
+          ..._groupTiles(group, characters, chatGroups),
       ],
     );
   }
 
   List<Widget> _groupTiles(
-    List<ConversationSummary> items,
+    _HistoryGroup entry,
     Map<String, Character> characters,
     Map<String, ChatGroup> chatGroups,
   ) {
-    final isGroup = items.first.mode == ConversationMode.group;
-    final id = isGroup ? items.first.groupId! : items.first.characterIds.single;
-    final kind =
-        isGroup
-            ? 'group'
-            : characters[id]?.kind == CharacterKind.assistant
-            ? 'assistant'
-            : 'roleplay';
-    final identity = '$kind:$id';
-    final group = isGroup ? chatGroups[id] : null;
+    final isGroup = entry.type == _ChatType.group;
+    final id = entry.id;
+    final character = isGroup ? null : characters[id];
+    final chatGroup = isGroup ? chatGroups[id] : null;
     final name =
         isGroup
-            ? group?.name ?? '群聊已删除或无法读取'
-            : characters[id]?.name ?? items.first.name;
+            ? chatGroup?.name ?? '群聊已删除或无法读取'
+            : character?.name ?? entry.items.first.name;
     final canCreate =
         isGroup
-            ? group != null && widget.onNewGroupChat != null
-            : characters[id] != null &&
-                !characters[id]!.isUser &&
+            ? chatGroup != null && widget.onNewGroupChat != null
+            : character != null &&
+                !character.isUser &&
                 widget.onNewCharacterChat != null;
+    final kind = entry.type.name;
+    final open = _openGroupId == entry.key;
+    final items = entry.items;
     return [
       ListTile(
         key: ValueKey('$kind-group-$id'),
@@ -101,13 +256,13 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         leading:
             isGroup
-                ? GroupAvatar(group: group, characters: characters)
-                : CharacterAvatar(character: characters[id], radius: 18),
+                ? GroupAvatar(group: chatGroup, characters: characters)
+                : CharacterAvatar(character: character, radius: 18),
         minTileHeight: 68,
         minVerticalPadding: 2,
         titleTextStyle: Theme.of(context).textTheme.bodyLarge,
         title: TweenAnimationBuilder<double>(
-          tween: Tween(end: _openGroupId == identity ? 1 : 0),
+          tween: Tween(end: open ? 1 : 0),
           duration: _transitionDuration,
           curve: Curves.easeInOut,
           builder:
@@ -123,7 +278,7 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
                       child: Opacity(
                         opacity: 1 - progress,
                         child: ExcludeSemantics(
-                          excluding: _openGroupId == identity,
+                          excluding: open,
                           child: Text(
                             items.first.lastMessage ?? '暂无消息',
                             maxLines: 1,
@@ -147,7 +302,7 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_openGroupId == identity)
+            if (open)
               IconButton(
                 key: ValueKey('new-$kind-$id'),
                 tooltip: '新增',
@@ -165,15 +320,13 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
               ),
             IconButton(
               key: ValueKey('toggle-$kind-$id'),
-              tooltip: _openGroupId == identity ? '收起分组' : '展开分组',
+              tooltip: open ? '收起分组' : '展开分组',
               icon: Icon(
-                _openGroupId == identity
-                    ? Icons.expand_less_rounded
-                    : Icons.expand_more_rounded,
+                open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
               ),
               onPressed:
                   () => setState(() {
-                    _openGroupId = _openGroupId == identity ? null : identity;
+                    _openGroupId = open ? null : entry.key;
                   }),
             ),
           ],
@@ -188,9 +341,9 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_openGroupId == identity) ...[
+              if (open) ...[
                 for (final item in items.take(
-                  _expandedGroups.contains(identity) ? items.length : 5,
+                  _expandedGroups.contains(entry.key) ? items.length : 5,
                 ))
                   ListTile(
                     key: ValueKey('open-conversation-${item.id}'),
@@ -229,16 +382,16 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
                         ),
                         onPressed:
                             () => setState(() {
-                              if (!_expandedGroups.add(identity))
-                                _expandedGroups.remove(identity);
+                              if (!_expandedGroups.add(entry.key))
+                                _expandedGroups.remove(entry.key);
                             }),
                         icon: Icon(
-                          _expandedGroups.contains(identity)
+                          _expandedGroups.contains(entry.key)
                               ? Icons.expand_less_rounded
                               : Icons.expand_more_rounded,
                         ),
                         label: Text(
-                          _expandedGroups.contains(identity) ? '收起' : '展开显示',
+                          _expandedGroups.contains(entry.key) ? '收起' : '展开显示',
                         ),
                       ),
                     ),
@@ -263,78 +416,40 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
     final byId = {
       for (final c in characters.asData?.value.items ?? <Character>[]) c.id: c,
     };
-    return DefaultTabController(
-      length: 2,
-      child: Column(
-        children: [
-          const CharacterKindSwitch(),
-          Expanded(
-            child: state.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error:
-                  (_, __) => Center(
-                    child: TextButton(
-                      onPressed: _reload,
-                      child: const Text('会话加载失败，点击重试'),
-                    ),
+    return Column(
+      children: [
+        _header(context),
+        Expanded(
+          child: state.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error:
+                (_, __) => Center(
+                  child: TextButton(
+                    onPressed: _reload,
+                    child: const Text('会话加载失败，点击重试'),
                   ),
-              data: (collection) {
-                // 保留摘要的更新时间顺序，群聊与角色会话共用第一栏。
-                final chats = <String, List<ConversationSummary>>{};
-                final assistants = <String, List<ConversationSummary>>{};
-                for (final item in collection.items) {
-                  if (item.mode == ConversationMode.group) {
-                    (chats['group:${item.groupId}'] ??= []).add(item);
-                  } else {
-                    final id = item.characterIds.single;
-                    final groups =
-                        byId[id]?.kind == CharacterKind.assistant
-                            ? assistants
-                            : chats;
-                    (groups['character:$id'] ??= []).add(item);
-                  }
-                }
-                return Column(
-                  children: [
-                    const ConversationIndexWarning(),
-                    if (collection.issues.isNotEmpty)
-                      TextButton(
-                        onPressed:
-                            () => showDialog<void>(
-                              context: context,
-                              builder: (_) => const ConversationIssuesDialog(),
-                            ),
-                        child: Text(
-                          '${collection.issues.length} 个会话无法读取，点击查看详情',
-                        ),
-                      ),
-                    Expanded(
-                      child: TabBarView(
-                        children: [
-                          _groupedList(
-                            chats,
-                            byId,
-                            chatGroups,
-                            tab: 'chat',
-                            emptyLabel: '还没有聊天会话',
+                ),
+            data: (collection) {
+              final groups = _buildGroups(collection.items, byId);
+              return Column(
+                children: [
+                  const ConversationIndexWarning(),
+                  if (collection.issues.isNotEmpty)
+                    TextButton(
+                      onPressed:
+                          () => showDialog<void>(
+                            context: context,
+                            builder: (_) => const ConversationIssuesDialog(),
                           ),
-                          _groupedList(
-                            assistants,
-                            byId,
-                            chatGroups,
-                            tab: 'assistant',
-                            emptyLabel: '还没有助手会话',
-                          ),
-                        ],
-                      ),
+                      child: Text('${collection.issues.length} 个会话无法读取，点击查看详情'),
                     ),
-                  ],
-                );
-              },
-            ),
+                  Expanded(child: _list(groups, byId, chatGroups)),
+                ],
+              );
+            },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
