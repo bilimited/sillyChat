@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 带箭头图标的跳转列表项，用于从设置主页导航到子页。
 class SettingsNavTile extends StatelessWidget {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 消息版本的紧凑切换条，只展示序号并回调相邻版本，不访问聊天状态。
 class MessageVersionSwitcher extends StatelessWidget {

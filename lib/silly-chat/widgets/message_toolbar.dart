@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 独立的消息操作栏，不访问聊天状态或存储。
 class MessageToolbar extends StatelessWidget {

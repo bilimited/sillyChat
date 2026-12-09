@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 侧栏容器。项目使用独立页签，添加入口不创建任何会话。
 class ChatSideDrawer extends StatelessWidget {

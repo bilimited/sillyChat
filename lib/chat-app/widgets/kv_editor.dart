@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/widgets/common/expandable_text_field.dart';
 import 'package:flutter_example/main.dart';
 

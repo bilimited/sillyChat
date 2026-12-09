@@ -103,6 +103,14 @@ dependencies:
  
  
 
+  # 3.50 起 Material/Cupertino 拆为独立包。此处暂时锁定到官方便利版 0.0.1，
+  # 它 re-export 框架的 material.dart，保证 GetX / flex_color_scheme 等框架类型
+  # 互相兼容；待 GetX 退出、三方包迁移后再升到 material_ui ^1.x（仅改此行）。
+  material_ui: 0.0.1
+  cupertino_ui: 0.0.1
+  markdown: ^7.3.0
+  mime: ^1.0.6
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

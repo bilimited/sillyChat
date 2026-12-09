@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 分组卡片容器：自动在 children 之间插入缩进分割线。
 class SettingsSection extends StatelessWidget {

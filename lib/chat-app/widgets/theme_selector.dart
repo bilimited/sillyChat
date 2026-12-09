@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flex_color_scheme/flex_color_scheme.dart'; // 假设 FlexScheme 在这里定义
 
 // 假设这些是您提供的Scheme映射和中文名称映射

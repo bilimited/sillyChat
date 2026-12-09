@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 服务商 Logo 按固定路径约定引用：`assets/provider_logos/<服务商 ID>.png`。
 ///

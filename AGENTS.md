@@ -34,7 +34,7 @@
 SillyChat is a Flutter AI chat app targeting Android primarily, with desktop support. `lib/main.dart` initializes the app. Application code lives in `lib/chat-app/`: `models/` holds data structures, `providers/` contains GetX controllers, `pages/` and `widgets/` implement UI, and `utils/` and `tools/` handle providers, prompts, imports, and chat tools. The Vue 3/Vite message renderer lives in `lib/webview/src/`. Bundled resources are in `assets/`, screenshots in `images/`, documentation in `docs/`, and Flutter tests in `test/`. Platform folders contain native integration code.
 
 ## Build, Test, and Development Commands
-Use the README's Flutter 3.35.5 setup; `pubspec.yaml` requires Dart `^3.7.0` for Riverpod 3 (the documented Flutter SDK bundles Dart 3.9.2).
+Use the README's Flutter 3.47.9 setup (bundles Dart 3.13.7); `pubspec.yaml` requires Dart `^3.7.0` for Riverpod 3. Android builds need AGP 8.11.1+, Gradle 8.14+ and Kotlin 2.2.20+. Flutter 3.50 is not usable yet: it requires AGP 9, which `flutter_inappwebview` (core to the WebView renderer) does not support upstream.
 
 - `flutter pub get`: install Flutter dependencies.
 - `flutter run`: launch on a connected device or emulator.

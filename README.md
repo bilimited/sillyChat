@@ -60,12 +60,13 @@ Windows端：下载Windows-release.zip，解压运行exe文件即可。
 ## 开发环境
 
 ```
-Flutter 3.35.5
+Flutter 3.47.9（Dart 3.13.7）
 
 // Android端开发环境：
 Android SDK 36
 Android NDK 29.0.13846066
-gradle 8.7
+AGP 8.11.1 / Kotlin 2.2.20
+gradle 8.14（JDK 17+）
 
 // Windows端开发环境：
 Visual Studio 2022

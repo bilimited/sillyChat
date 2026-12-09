@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 设置开关项，onChanged 由调用方决定是否立即持久化。
 class SettingsSwitchTile extends StatelessWidget {

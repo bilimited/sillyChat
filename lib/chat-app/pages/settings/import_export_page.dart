@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/main.dart';
 import 'package:flutter_example/chat-app/providers/setting_controller.dart';
 import 'package:get/get.dart';

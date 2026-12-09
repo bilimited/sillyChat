@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 思考与工具调用共用紧凑的折叠外观，展开状态只保留在界面中。
 class MessageDetailBlock extends StatefulWidget {

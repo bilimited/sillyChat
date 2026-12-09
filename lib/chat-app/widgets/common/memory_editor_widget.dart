@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/models/memory_model.dart';
 
 /// 默认记忆编辑器 — 一个大文本编辑框，直接编辑短期/默认记忆。

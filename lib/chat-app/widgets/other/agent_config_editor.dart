@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/models/agent_config_model.dart';
 import 'package:flutter_example/chat-app/utils/tool_registry.dart';
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/models/lorebook_item_model.dart';
 import 'package:flutter_example/chat-app/widgets/common/expandable_text_field.dart';
 import 'package:flutter_example/chat-app/widgets/common/option_input.dart';

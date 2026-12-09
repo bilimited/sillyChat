@@ -1,5 +1,5 @@
 // log_page.dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/pages/log_detail_page.dart';
 import 'package:flutter_example/chat-app/providers/log_controller.dart';
 import 'package:get/get.dart';

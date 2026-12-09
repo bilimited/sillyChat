@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart' as dio;
 import 'package:dio/io.dart' show IOHttpClientAdapter;
 import 'package:dio_http2_adapter/dio_http2_adapter.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_background/flutter_background.dart';
 import 'package:flutter_example/chat-app/models/api_model.dart';
 import 'package:flutter_example/chat-app/providers/log_controller.dart';

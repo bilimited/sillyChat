@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 滑块设置项。onChanged 实时刷新 UI，onChangeEnd 触发 onSave 持久化。
 class SettingsSliderTile extends StatelessWidget {

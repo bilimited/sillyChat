@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/models/regex_model.dart';
 
 class RegexEditScreen extends StatefulWidget {

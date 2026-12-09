@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 警告卡片类型，用于自动适配颜色和图标。
 enum ModernAlertCardType {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 泛型分段按钮设置项。T 通常为 enum。
 class SettingsSegmentedTile<T> extends StatelessWidget {

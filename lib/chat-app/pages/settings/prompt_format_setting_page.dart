@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_example/chat-app/providers/vault_setting_controller.dart';
 import 'package:flutter_example/chat-app/widgets/settings/settings_switch_tile.dart';
 import 'package:flutter_example/chat-app/widgets/settings/settings_text_tile.dart';
