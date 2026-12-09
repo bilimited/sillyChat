@@ -9,6 +9,7 @@ import 'package:flutter_example/silly-chat/models/file_reference.dart';
 import 'package:flutter_example/silly-chat/notifiers/file_reference_notifier.dart';
 import 'package:flutter_example/silly-chat/widgets/app_theme.dart';
 import 'package:flutter_example/silly-chat/widgets/file_reference/file_reference_view.dart';
+import 'package:flutter_example/silly-chat/widgets/markdown/markdown_theme.dart';
 import 'package:flutter_example/silly-chat/widgets/markdown_document.dart';
 import 'package:flutter_example/silly-chat/widgets/message_markdown.dart';
 
@@ -93,6 +94,56 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.textContaining('很长的表头一', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('短正文贴合内容，长正文按可用宽度换行', (tester) async {
+    Future<double> widthOf(String content) async {
+      await tester.pumpWidget(
+        host(
+          Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 300,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: MessageMarkdown(content: content),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      return tester.getSize(find.byType(MarkdownDocument)).width;
+    }
+
+    expect(await widthOf('你好'), lessThan(120));
+    expect(
+      await widthOf(
+        '这是一段足够长的正文，用来确认换行之后宽度回到可用上限，而不是继续无限伸展。'
+        '再多写一些字，保证它一定会折行。',
+      ),
+      greaterThan(250),
+    );
+  });
+
+  testWidgets('代码字体使用打包的 JetBrains Mono，并回落正文处理中文', (tester) async {
+    late MarkdownTypography typography;
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) {
+            typography = context.markdownTypography;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    expect(typography.code.fontFamily, 'JetBrains Mono');
+    expect(typography.codeInline.fontFamily, 'JetBrains Mono');
+    expect(typography.code.fontFamilyFallback, contains('MiSans'));
+    expect(typography.code.fontFeatures, isNotEmpty);
   });
 
   test('行内代码与转义不参与双链解析', () {

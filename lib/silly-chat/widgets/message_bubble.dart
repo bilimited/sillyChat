@@ -4,7 +4,9 @@ import '../models/character.dart';
 import '../models/message.dart';
 import 'character_avatar.dart';
 import 'app_theme.dart';
+import 'message_collapse.dart';
 import 'message_content.dart';
+import 'message_markdown.dart';
 import 'message_presentation.dart';
 import 'message_toolbar_anchor.dart';
 
@@ -83,6 +85,34 @@ class MessageBubble extends StatelessWidget {
     final outgoing = display.side == MessageSide.outgoing;
     final plain = display.bodyStyle == MessageBodyStyle.plain;
     final alignment = outgoing ? Alignment.centerRight : Alignment.centerLeft;
+    final contentStyle = TextStyle(
+      color: !plain && outgoing ? colors.onPrimaryContainer : colors.onSurface,
+    );
+
+    Widget content() => MessageContent(
+      message: message,
+      conversationId: conversationId,
+      onReferenceImage: onReferenceImage,
+      showDetails: display.character is AssistantCharacter,
+      onTap: onSelect,
+      style: contentStyle,
+      onTapLink: onTapLink,
+      onAddShortcut: onAddShortcut,
+    );
+
+    // 只有用户自己的长消息收纳成 5 行；AI 回复保持完整。
+    final collapseText = message.parts
+        .whereType<MessageTextPart>()
+        .map((part) => part.text)
+        .join('\n');
+    final body =
+        outgoing
+            ? MessageCollapse(
+              text: collapseText,
+              style: MessageMarkdown.bodyStyle(context, contentStyle),
+              child: content(),
+            )
+            : content();
     final avatar = SizedBox(
       width: appearance.avatarSize + 10,
       child:
@@ -168,24 +198,7 @@ class MessageBubble extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (message.parts.isNotEmpty)
-                                    MessageContent(
-                                      message: message,
-                                      conversationId: conversationId,
-                                      onReferenceImage: onReferenceImage,
-                                      showDetails:
-                                          display.character
-                                              is AssistantCharacter,
-                                      onTap: onSelect,
-                                      style: TextStyle(
-                                        color:
-                                            !plain && outgoing
-                                                ? colors.onPrimaryContainer
-                                                : colors.onSurface,
-                                      ),
-                                      onTapLink: onTapLink,
-                                      onAddShortcut: onAddShortcut,
-                                    ),
+                                  if (message.parts.isNotEmpty) body,
                                   if (message.parts.isEmpty &&
                                       message.state == MessageState.incomplete)
                                     Text(

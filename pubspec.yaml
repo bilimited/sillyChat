@@ -57,7 +57,7 @@ dependencies:
 
   # 3.50 起 Material 从框架拆为独立包，统一从这里导入。
   material_ui: ^1.13.0
-
+  rfw: ^2.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -88,6 +88,8 @@ flutter:
     - lib/silly-chat/config/
     - assets/
     - assets/provider_logos/
+    # 随字体分发的 OFL 许可（JetBrains Mono）
+    - assets/fonts/jetbrains_mono/OFL.txt
 
   fonts:
     - family: MiSans
@@ -96,7 +98,20 @@ flutter:
           weight: 500
         - asset: assets/fonts/MiSans-Bold.ttf
           weight: 700
-  
+
+    # 等宽字体，仅用于 Markdown 代码块与行内代码，SIL OFL 1.1。
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/jetbrains_mono/JetBrainsMono-Italic.ttf
+          weight: 400
+          style: italic
+        - asset: assets/fonts/jetbrains_mono/JetBrainsMono-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/jetbrains_mono/JetBrainsMono-BoldItalic.ttf
+          weight: 700
+          style: italic
 
   # To add assets to your application, add an assets section, like this:
   # assets:

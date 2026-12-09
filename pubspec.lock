@@ -669,6 +669,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.0"
+  rfw:
+    dependency: "direct main"
+    description:
+      name: rfw
+      sha256: "5e82ce64039a70de2c2db1381a055da8c1fdf45cc0069823797720f7847a281e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.0"
   riverpod:
     dependency: transitive
     description:

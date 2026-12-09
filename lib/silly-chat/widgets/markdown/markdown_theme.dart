@@ -4,6 +4,13 @@ import 'markdown_code_block_style.dart';
 import 'markdown_style.dart';
 import 'syntax_colors.dart';
 
+/// Markdown 代码用的等宽字体，资源在 `assets/fonts/jetbrains_mono/` 下。
+const String _monoFamily = 'JetBrains Mono';
+
+/// 关掉连字（`calt`），让 `->`、`=>`、`//` 按源码原样显示：
+/// 聊天里的代码常被整段复制，字形不该改写内容。
+const List<FontFeature> _monoFeatures = [FontFeature.disable('calt')];
+
 /// 正文、代码块和表格读取的颜色，全部来自应用的 `ColorScheme`。
 ///
 /// 名称沿用渲染器内部的分层：`onSurface` 是正文墨色，`onSurfaceVariant`
@@ -131,6 +138,8 @@ class MarkdownTheme {
     final bodyLarge = text.bodyLarge ?? const TextStyle(fontSize: 16);
     final bodyMedium = text.bodyMedium ?? const TextStyle(fontSize: 14);
     final strong = FontWeight.w600;
+    final bodyFamily = bodyMedium.fontFamily;
+    final monoFallback = <String>[if (bodyFamily != null) bodyFamily];
 
     return MarkdownTheme(
       colors: MarkdownColors(
@@ -160,12 +169,17 @@ class MarkdownTheme {
         bodyLargeDark: bodyLarge.copyWith(fontWeight: strong),
         bodyMediumDark: bodyMedium.copyWith(fontWeight: strong),
         code: bodyMedium.copyWith(
-          fontFamily: 'monospace',
+          fontFamily: _monoFamily,
+          // 等宽字体没有中文字形，代码里的中文回落正文，字形才不割裂。
+          fontFamilyFallback: monoFallback,
+          fontFeatures: _monoFeatures,
           fontSize: (bodyMedium.fontSize ?? 14) - 1,
           height: 1.5,
         ),
         codeInline: bodyLarge.copyWith(
-          fontFamily: 'monospace',
+          fontFamily: _monoFamily,
+          fontFamilyFallback: monoFallback,
+          fontFeatures: _monoFeatures,
           fontSize: (bodyLarge.fontSize ?? 16) * .92,
         ),
         labelMedium:

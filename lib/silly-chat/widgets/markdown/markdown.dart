@@ -552,6 +552,9 @@ class _MarkdownState extends State<Markdown> {
           rows.add(
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
+              // 列表行也贴着内容：标记固定宽度，条目用 loose 的 Flexible，
+              // 一行长的条目照样在可用宽度处换行。
+              mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
                   width: _listIndent,
@@ -561,7 +564,7 @@ class _MarkdownState extends State<Markdown> {
                     child: Text(marker, style: base),
                   ),
                 ),
-                Expanded(
+                Flexible(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -588,6 +591,8 @@ class _MarkdownState extends State<Markdown> {
         return _atomic(
           block,
           Container(
+            // 分隔线没有自身内容，收缩后会量到 0 宽；它按可用宽度画满。
+            width: double.infinity,
             height: _ruleThickness,
             color: _mdStyle?.ruleColor ?? colors.outline,
           ),
@@ -904,13 +909,20 @@ class _MarkdownBlockFadeInState extends State<_MarkdownBlockFadeIn>
 
   @override
   Widget build(BuildContext context) {
-    return SizeTransition(
-      sizeFactor: _ease,
-      // topStart, not topCenter: the transition's Align spans the rail,
-      // so its cross-axis alignment is the *document's* — anything else
-      // centers every block narrower than the line.
-      alignment: AlignmentDirectional.topStart,
-      child: FadeTransition(opacity: _controller, child: widget.child),
+    // 同 SizeTransition 的裁剪与高度增长，但横向不撑满：SizeTransition 内部的
+    // Align 没有 widthFactor，会取到来约束的最大宽度，于是贴着内容的短句也会被
+    // 拉成一整行（聊天气泡因此总是最宽）。widthFactor 为 1 时 Align 收缩到子节点
+    // 宽度，只有确实要占满的块（代码块、表格、分隔线）自己伸出 maxWidth。
+    return ClipRect(
+      child: Align(
+        // topStart, not topCenter: the Align spans the rail, so its
+        // cross-axis alignment is the *document's* — anything else
+        // centers every block narrower than the line.
+        alignment: AlignmentDirectional.topStart,
+        widthFactor: 1,
+        heightFactor: _ease.value,
+        child: FadeTransition(opacity: _controller, child: widget.child),
+      ),
     );
   }
 }

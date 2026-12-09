@@ -28,6 +28,7 @@ import '../../notifiers/side_chat_notifier.dart';
 import '../../notifiers/settings_notifier.dart';
 import '../../notifiers/chat_reply_state.dart';
 import '../../notifiers/conversation_notifier.dart';
+import '../../widgets/anchored_scroll_controller.dart';
 import '../../widgets/character_avatar.dart';
 import '../../widgets/character_wheel.dart';
 import '../../widgets/chat_composer.dart';
@@ -86,7 +87,7 @@ class ChatPage extends ConsumerStatefulWidget {
 class _ChatPageState extends ConsumerState<ChatPage> {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
-  final _scroll = ScrollController();
+  final _scroll = ScrollAnchorController();
   late String? _conversationId = widget.conversationId;
   Future<String>? _creatingConversation;
   String? _selectedMessageId;
@@ -1116,6 +1117,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             itemCount: messages.length,
+            // 新消息插到倒序索引 0，其余条目整体后移。交给框架按 key 复用，
+            // 否则每次追加都会重建整屏消息。
+            findChildIndexCallback: (key) {
+              if (key is! ValueKey<String>) return null;
+              final index = messages.indexWhere(
+                (message) => 'message-${message.id}' == key.value,
+              );
+              return index < 0 ? null : messages.length - 1 - index;
+            },
             itemBuilder: (context, reverseIndex) {
               final index = messages.length - 1 - reverseIndex;
               final message = messages[index];

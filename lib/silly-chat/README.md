@@ -310,6 +310,8 @@ HTML 使用项目已有的 `flutter_inappwebview`。每个页面按需启动独�
 
 正文由项目内置的渲染器绘制，代码在 `widgets/markdown/`，派生自 Flow UI（flow_ui 0.3.0，MIT，许可原文见该目录 `LICENSE`）。它只做通用 Markdown：标题、强调、行内代码、围栏代码（自带同步高亮、标题栏和复制按钮）、链接、自动链接、嵌套列表、引用、分隔线、带对齐的表格；宽表格和长代码行在气泡内横向滚动。流式输出时末段逐字浮现，未闭合的强调、链接、围栏按半截状态渲染，不跳版。
 
+宽度贴着内容收束：短句的气泡只有一行宽，正文换行后停在调用方给的上限。渲染器自己不做这件事之外的假设，但要占满的块（代码块、分隔线，以及超出可用宽度的表格）由块本身铺开，因此含这些块的气泡仍是满宽。上游把每个块都塞进会撑满横轴的 `SizeTransition`，这里换成了 `widthFactor: 1` 的 `Align`（裁剪与高度增长不变），列表行也从 `Expanded` 改成 loose 的 `Flexible`。
+
 主题不跟随第三方令牌：`widgets/markdown/markdown_theme.dart` 从应用 `ThemeData` 的 `ColorScheme` 与 `TextTheme` 派生颜色、字阶和语法高亮色，按 `ThemeData` 实例缓存，换主题即失效。逐元素覆盖用 `MarkdownStyle`（标题字阶、链接色、行内代码、引用、表格、分隔线），代码块用 `MarkdownCodeBlockStyle`。
 
 应用语义在这一层之外：`widgets/markdown_document.dart` 负责把 `[[目标]]` 转成链接、把独占一行的 `![[目标]]` / `![名称](目标)` 拆成预览块，渲染器本身不认识文件引用；`widgets/message_markdown.dart` 只补消息外观（字号、行高、点击、选区菜单）。
