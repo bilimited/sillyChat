@@ -12,6 +12,8 @@ class ChatComposer extends StatelessWidget {
     required this.onSend,
     this.enabled = true,
     this.busy = false,
+    this.generating = false,
+    this.onStop,
     this.error,
     this.images = const [],
     this.onAddImages,
@@ -27,6 +29,10 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback onSend;
   final bool enabled;
   final bool busy;
+
+  /// 正在生成回复：发送按钮就地变成停止按钮。
+  final bool generating;
+  final VoidCallback? onStop;
   final String? error;
   final List<ImageDraft> images;
   final VoidCallback? onAddImages;
@@ -177,21 +183,29 @@ class ChatComposer extends StatelessWidget {
                               icon: const Icon(Icons.add_rounded),
                             ),
                           const SizedBox(width: 4),
-                          IconButton.filled(
-                            key: const ValueKey('send-message'),
-                            tooltip: busy ? '正在保存' : '发送消息（Ctrl+Enter）',
-                            onPressed: canSend ? onSend : null,
-                            icon:
-                                busy
-                                    ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                    : const Icon(Icons.arrow_upward_rounded),
-                          ),
+                          if (generating)
+                            IconButton.filled(
+                              key: const ValueKey('stop-reply'),
+                              tooltip: '停止生成',
+                              onPressed: onStop,
+                              icon: const Icon(Icons.stop_rounded),
+                            )
+                          else
+                            IconButton.filled(
+                              key: const ValueKey('send-message'),
+                              tooltip: busy ? '正在保存' : '发送消息（Ctrl+Enter）',
+                              onPressed: canSend ? onSend : null,
+                              icon:
+                                  busy
+                                      ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                      : const Icon(Icons.arrow_upward_rounded),
+                            ),
                         ],
                       ),
                     ],

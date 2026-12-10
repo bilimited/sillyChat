@@ -1130,10 +1130,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               final index = messages.length - 1 - reverseIndex;
               final message = messages[index];
               final sender = message.sender;
+              // 只有末条、未完成的角色消息才是当前这一次生成的落点；
+              // 思考提示只出现在它的气泡里，历史消息不受影响。
+              final generatingThis =
+                  reply.running &&
+                  index == messages.length - 1 &&
+                  sender is CharacterSender &&
+                  message.state == MessageState.incomplete;
               return MessageBubble(
                 key: ValueKey('message-${message.id}'),
                 message: message,
                 conversationId: _conversationId,
+                generating: generatingThis,
                 onReferenceImage: _referenceImage,
                 onEditCharacter: _editCharacter,
                 presentation: MessagePresentation.resolve(
@@ -1288,22 +1296,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (reply.running)
-                        Row(
-                          children: [
-                            const Expanded(child: Text('正在回复…')),
-                            TextButton.icon(
-                              key: const ValueKey('stop-reply'),
-                              onPressed:
-                                  () =>
-                                      ref
-                                          .read(chatProvider(id!).notifier)
-                                          .stopReply(),
-                              icon: const Icon(Icons.stop_rounded),
-                              label: const Text('停止'),
-                            ),
-                          ],
-                        ),
                       if (reply.error != null)
                         Row(
                           children: [
@@ -1473,6 +1465,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           focusNode: _inputFocus,
                           enabled: ready && !characters.hasError,
                           busy: busy,
+                          generating: reply.running,
+                          onStop: () {
+                            final current = _conversationId;
+                            if (current == null) return;
+                            ref
+                                .read(chatProvider(current).notifier)
+                                .stopReply();
+                          },
                           modelButton: ChatModelButton(
                             selection: effectiveSelection,
                             isBound: boundSelection != null,

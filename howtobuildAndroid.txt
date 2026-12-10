@@ -1,3 +1,7 @@
 // 指定一个架构以防止逆天包体积
+// --no-tree-shake-icons：rfw 会在运行时动态构造 IconData（非 const），
+// Flutter 的图标摇树会直接失败并报 "Avoid non-constant invocations of IconData"。
+// rfw 官方注释也要求用它（见 rfw/lib/src/flutter/argument_decoders.dart 的 iconData）。
+// 代价是 MaterialIcons 字体全量打包。
 
-flutter build apk --release --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64 --no-tree-shake-icons

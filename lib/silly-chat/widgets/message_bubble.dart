@@ -8,6 +8,7 @@ import 'message_collapse.dart';
 import 'message_content.dart';
 import 'message_markdown.dart';
 import 'message_presentation.dart';
+import 'message_thinking.dart';
 import 'message_toolbar_anchor.dart';
 
 /// 消息外壳共用选择与浮层行为。特殊消息可用 child 替换普通消息布局，
@@ -20,6 +21,7 @@ class MessageBubble extends StatelessWidget {
     this.character,
     this.presentation,
     this.selected = false,
+    this.generating = false,
     this.toolbar,
     this.onTapLink,
     this.onAddShortcut,
@@ -33,6 +35,10 @@ class MessageBubble extends StatelessWidget {
   final Character? character;
   final MessagePresentation? presentation;
   final bool selected;
+
+  /// 该消息正在生成；角色聊天气泡在正文到达前显示思考提示。
+  final bool generating;
+
   final VoidCallback onSelect;
   final Widget? toolbar;
   final ValueChanged<String>? onTapLink;
@@ -94,6 +100,7 @@ class MessageBubble extends StatelessWidget {
       conversationId: conversationId,
       onReferenceImage: onReferenceImage,
       showDetails: display.character is AssistantCharacter,
+      generating: generating,
       onTap: onSelect,
       style: contentStyle,
       onTapLink: onTapLink,
@@ -198,9 +205,13 @@ class MessageBubble extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (message.parts.isNotEmpty) body,
-                                  if (message.parts.isEmpty &&
-                                      message.state == MessageState.incomplete)
+                                  if (message.parts.isNotEmpty)
+                                    body
+                                  // 正文与思考都还没到：仍在等待首个输出。
+                                  else if (generating)
+                                    const MessageThinking()
+                                  else if (message.state ==
+                                      MessageState.incomplete)
                                     Text(
                                       '未收到回复正文',
                                       style: theme.textTheme.bodySmall,

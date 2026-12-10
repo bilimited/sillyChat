@@ -30,4 +30,28 @@ void main() {
     expect(find.byIcon(Icons.add_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('生成中发送按钮就地变成停止按钮', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    var stops = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatComposer(
+            controller: controller,
+            onSend: () {},
+            busy: true,
+            generating: true,
+            onStop: () => stops++,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('send-message')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('stop-reply')));
+    expect(stops, 1);
+  });
 }
