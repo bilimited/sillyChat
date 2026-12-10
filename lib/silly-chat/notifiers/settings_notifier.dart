@@ -67,4 +67,11 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     network.validate();
     return _change((settings) => settings.copyWith(network: network));
   }
+
+  /// 收藏列表是全局一份，顺序即展示顺序；再次点击取消收藏。
+  Future<void> toggleFavorite(ModelRef model) => _change((settings) {
+    final next = settings.favoriteModels.toList();
+    if (!next.remove(model)) next.add(model);
+    return settings.copyWith(favoriteModels: next);
+  });
 }

@@ -61,7 +61,9 @@ class AppSettings {
     this.quickModel,
     this.network = const ApiNetworkOptions(),
     Iterable<String> globalLorebookIds = const [],
-  }) : globalLorebookIds = immutableIds(globalLorebookIds);
+    Iterable<ModelRef> favoriteModels = const [],
+  }) : globalLorebookIds = immutableIds(globalLorebookIds),
+       favoriteModels = _uniqueRefs(favoriteModels);
   final AppThemeMode themeMode;
   final AppearanceSettings appearance;
   final String? activeUserCharacterId;
@@ -69,6 +71,9 @@ class AppSettings {
   final ModelRef? quickModel;
   final ApiNetworkOptions network;
   final List<String> globalLorebookIds;
+
+  /// 收藏的模型，顺序即展示顺序；重复项静默合并，避免手改文件导致设置整体读不出。
+  final List<ModelRef> favoriteModels;
 
   ModelRef? modelFor(ModelPurpose purpose) => switch (purpose) {
     ModelPurpose.chat => defaultModel,
@@ -84,6 +89,9 @@ class AppSettings {
               json['appearance'] as Map<String, dynamic>,
             ),
     globalLorebookIds: (json['globalLorebookIds'] as List).cast<String>(),
+    favoriteModels: (json['favoriteModels'] as List? ?? const []).map(
+      (item) => ModelRef.fromJson(item as Map<String, dynamic>),
+    ),
     defaultModel:
         json['defaultModel'] == null
             ? null
@@ -107,6 +115,7 @@ class AppSettings {
     'quickModel': quickModel?.toJson(),
     'network': network.toJson(),
     'globalLorebookIds': globalLorebookIds,
+    'favoriteModels': favoriteModels.map((ref) => ref.toJson()).toList(),
   };
 
   AppSettings copyWith({
@@ -119,6 +128,7 @@ class AppSettings {
     bool clearQuickModel = false,
     ApiNetworkOptions? network,
     Iterable<String>? globalLorebookIds,
+    Iterable<ModelRef>? favoriteModels,
   }) => AppSettings(
     activeUserCharacterId: activeUserCharacterId ?? this.activeUserCharacterId,
     themeMode: themeMode ?? this.themeMode,
@@ -127,5 +137,12 @@ class AppSettings {
     quickModel: clearQuickModel ? null : quickModel ?? this.quickModel,
     network: network ?? this.network,
     globalLorebookIds: globalLorebookIds ?? this.globalLorebookIds,
+    favoriteModels: favoriteModels ?? this.favoriteModels,
   );
+}
+
+/// 收藏列表保留首次出现的顺序，去掉重复项后与调用方的可变列表隔离。
+List<ModelRef> _uniqueRefs(Iterable<ModelRef> refs) {
+  final seen = <ModelRef>{};
+  return List<ModelRef>.unmodifiable(refs.where(seen.add));
 }

@@ -160,9 +160,22 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
     });
   }
 
+  Future<void> _toggleFavorite(ModelRef model) async {
+    try {
+      await ref.read(settingsProvider.notifier).toggleFavorite(model);
+    } catch (_) {
+      if (mounted) setState(() => _message = '收藏保存失败，请重试');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final providers = ref.watch(providersProvider);
+    final favorites =
+        ref.watch(settingsProvider).asData?.value.favoriteModels ??
+        const <ModelRef>[];
+    bool isFavorite(String providerId, String modelId) =>
+        favorites.contains(ModelRef(providerId: providerId, modelId: modelId));
     final entry =
         providers.asData?.value.items
             .where((entry) => entry.id == widget.id)
@@ -452,24 +465,44 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
               ),
               enabled: !_busy,
               onTap: () => setState(() => _testModel = model.id),
-              trailing:
-                  entry.profile.isBuiltin
-                      ? null
-                      : IconButton(
-                        key: ValueKey('edit-context-window-${model.id}'),
-                        tooltip: '设置最大上下文 Token',
-                        onPressed:
-                            _busy
-                                ? null
-                                : () => _editContextWindow(
-                                  model,
-                                  entry.profile.models
-                                      .where((item) => item.id == model.id)
-                                      .firstOrNull
-                                      ?.contextWindow,
-                                ),
-                        icon: const Icon(Icons.tune_rounded),
-                      ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    key: ValueKey('favorite-model-${model.id}'),
+                    tooltip: isFavorite(entry.id, model.id) ? '取消收藏' : '收藏',
+                    onPressed:
+                        () => _toggleFavorite(
+                          ModelRef(providerId: entry.id, modelId: model.id),
+                        ),
+                    icon: Icon(
+                      isFavorite(entry.id, model.id)
+                          ? Icons.star
+                          : Icons.star_border,
+                      color:
+                          isFavorite(entry.id, model.id)
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                    ),
+                  ),
+                  if (!entry.profile.isBuiltin)
+                    IconButton(
+                      key: ValueKey('edit-context-window-${model.id}'),
+                      tooltip: '设置最大上下文 Token',
+                      onPressed:
+                          _busy
+                              ? null
+                              : () => _editContextWindow(
+                                model,
+                                entry.profile.models
+                                    .where((item) => item.id == model.id)
+                                    .firstOrNull
+                                    ?.contextWindow,
+                              ),
+                      icon: const Icon(Icons.tune_rounded),
+                    ),
+                ],
+              ),
               title: Text(model.name ?? model.id),
               subtitle: Text(
                 [

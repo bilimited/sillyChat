@@ -49,8 +49,20 @@ class _FakeProviders extends ProviderProfileNotifier {
 }
 
 class _FakeSettings extends SettingsNotifier {
+  _FakeSettings([this.initial]);
+
+  final AppSettings? initial;
+
   @override
-  Future<AppSettings> build() async => AppSettings();
+  Future<AppSettings> build() async => initial ?? AppSettings();
+
+  @override
+  Future<void> toggleFavorite(ModelRef model) async {
+    final current = state.value ?? AppSettings();
+    final next = current.favoriteModels.toList();
+    if (!next.remove(model)) next.add(model);
+    state = AsyncData(current.copyWith(favoriteModels: next));
+  }
 }
 
 void main() {
@@ -160,6 +172,50 @@ void main() {
 
     expect(find.text('该模型不支持调整'), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
+  });
+
+  testWidgets('收藏分组排在会话分组之上，点星标立即取消收藏', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          providersProvider.overrideWith(_FakeProviders.new),
+          settingsProvider.overrideWith(
+            () => _FakeSettings(
+              AppSettings(
+                favoriteModels: [
+                  ModelRef(providerId: 'builtin_demo', modelId: 'long-model'),
+                ],
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: ChatModelSheet(current: null, onSelect: (_) async {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('收藏'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('收藏')).dy,
+      lessThan(tester.getTopLeft(find.text('当前会话')).dy),
+    );
+
+    // 收藏行跨服务商，所以行内要标明来源。
+    expect(find.textContaining('演示'), findsWidgets);
+
+    await tester.tap(
+      find.byKey(const ValueKey('favorite-builtin_demo-long-model')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('收藏'), findsNothing);
   });
 
   testWidgets('模型按钮在窄宽度下截断而不溢出', (tester) async {

@@ -15,6 +15,7 @@ import '../character/identity_switch_page.dart';
 import 'provider_list_page.dart';
 import 'model_picker_page.dart';
 import 'appearance_settings_page.dart';
+import 'external_api_page.dart';
 import '../preset/preset_editor_page.dart';
 import '../comfyui/comfy_settings_page.dart';
 import '../shortcut/shortcut_list_page.dart';
@@ -106,6 +107,14 @@ class SettingsPage extends ConsumerWidget {
                   subtitle: const Text('服务地址与工作流预设'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => open(const ComfySettingsPage()),
+                ),
+                ListTile(
+                  key: const ValueKey('external-api-settings'),
+                  leading: const Icon(Icons.travel_explore_outlined),
+                  title: const Text('联网服务'),
+                  subtitle: const Text('DeepSeek 搜索与链接读取'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const ExternalApiPage()),
                 ),
                 const Divider(),
                 ListTile(

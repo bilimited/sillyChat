@@ -103,6 +103,20 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
     }
   }
 
+  Future<void> _toggleFavorite(
+    ProviderEntry entry,
+    ModelDescriptor model,
+  ) async {
+    try {
+      await ref
+          .read(settingsProvider.notifier)
+          .toggleFavorite(ModelRef(providerId: entry.id, modelId: model.id));
+      if (mounted && _error != null) setState(() => _error = null);
+    } catch (_) {
+      if (mounted) setState(() => _error = '收藏保存失败，请重试');
+    }
+  }
+
   void _selectModel(ProviderEntry entry, ModelDescriptor model) {
     final options = _effortsOf(model);
     var effort = _draft?.reasoningEffort;
@@ -134,6 +148,19 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
         .where((entry) => entry.hasKey && entry.models.isNotEmpty)
         .toList(growable: false);
     final draft = _draft;
+    // 收藏可能指向已删除的服务商或模型，解析不到的条目直接跳过，不改写设置。
+    final favorites = settings?.favoriteModels ?? const <ModelRef>[];
+    final favoriteRows = <({ProviderEntry entry, ModelDescriptor model})>[];
+    for (final favorite in favorites) {
+      final entry =
+          available.where((item) => item.id == favorite.providerId).firstOrNull;
+      if (entry == null) continue;
+      final model =
+          entry.models.where((item) => item.id == favorite.modelId).firstOrNull;
+      if (model != null) favoriteRows.add((entry: entry, model: model));
+    }
+    bool isFavorite(ProviderEntry entry, ModelDescriptor model) =>
+        favorites.contains(ModelRef(providerId: entry.id, modelId: model.id));
     // 档位栏始终展示“当前生效模型”的档位：显式绑定优先，否则用默认模型。
     final effective = draft?.model ?? settings?.defaultModel;
     final descriptor = effective == null ? null : _descriptor(all, effective);
@@ -203,6 +230,39 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                       controller: controller,
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
                       children: [
+                        if (favoriteRows.isNotEmpty) ...[
+                          _SectionTitle(
+                            label: '收藏',
+                            text: text,
+                            count: '${favoriteRows.length} 个模型',
+                          ),
+                          _GroupCard(
+                            children: [
+                              for (final row in favoriteRows)
+                                _ModelRow(
+                                  model: row.model,
+                                  provider: row.entry,
+                                  favorited: true,
+                                  selected:
+                                      draft?.model ==
+                                      ModelRef(
+                                        providerId: row.entry.id,
+                                        modelId: row.model.id,
+                                      ),
+                                  onTap:
+                                      _saving
+                                          ? null
+                                          : () => _selectModel(
+                                            row.entry,
+                                            row.model,
+                                          ),
+                                  onToggleFavorite:
+                                      () =>
+                                          _toggleFavorite(row.entry, row.model),
+                                ),
+                            ],
+                          ),
+                        ],
                         _SectionTitle(label: '当前会话', text: text),
                         _DefaultRow(
                           selected: draft == null,
@@ -251,6 +311,7 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                                 for (final model in entry.models)
                                   _ModelRow(
                                     model: model,
+                                    favorited: isFavorite(entry, model),
                                     selected:
                                         draft?.model ==
                                         ModelRef(
@@ -261,6 +322,8 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                                         _saving
                                             ? null
                                             : () => _selectModel(entry, model),
+                                    onToggleFavorite:
+                                        () => _toggleFavorite(entry, model),
                                   ),
                               ],
                             ),
@@ -837,16 +900,31 @@ class _ModelRow extends StatelessWidget {
     required this.model,
     required this.selected,
     required this.onTap,
+    this.provider,
+    this.favorited = false,
+    this.onToggleFavorite,
   });
 
   final ModelDescriptor model;
   final bool selected;
   final VoidCallback? onTap;
 
+  /// 收藏行跨服务商，需要显示来源；普通分组里为空，行内容保持原样。
+  final ProviderEntry? provider;
+  final bool favorited;
+  final VoidCallback? onToggleFavorite;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final compact = onToggleFavorite != null;
+    final rowColor = selected ? colors.onSecondaryContainer : colors.onSurface;
+    final metaColor =
+        selected
+            ? colors.onSecondaryContainer.withValues(alpha: 0.7)
+            : colors.onSurfaceVariant;
+
     return _ModelSurface(
       selected: selected,
       radius: _rowRadius,
@@ -854,24 +932,56 @@ class _ModelRow extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            compact ? 6 : 10,
+            compact ? 10 : 16,
+            compact ? 6 : 10,
+          ),
           child: Row(
             children: [
+              if (provider != null) ...[
+                ProviderLogo(providerId: provider!.id, size: 18),
+                const SizedBox(width: 10),
+              ],
               Expanded(
-                child: Text(
-                  model.name ?? model.id,
+                child: Text.rich(
+                  TextSpan(
+                    text: model.name ?? model.id,
+                    children: [
+                      if (provider != null)
+                        TextSpan(
+                          text: '  ${provider!.name}',
+                          style: text.labelSmall?.copyWith(color: metaColor),
+                        ),
+                    ],
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: text.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w500,
-                    color:
-                        selected
-                            ? colors.onSecondaryContainer
-                            : colors.onSurface,
+                    color: rowColor,
                   ),
                 ),
               ),
               _CapabilityIcons(model: model, selected: selected),
+              if (onToggleFavorite != null)
+                IconButton(
+                  key: ValueKey('favorite-${provider?.id}-${model.id}'),
+                  onPressed: onToggleFavorite,
+                  tooltip: favorited ? '取消收藏' : '收藏',
+                  iconSize: 20,
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 40,
+                    minHeight: 40,
+                  ),
+                  icon: Icon(
+                    favorited ? Icons.star : Icons.star_border,
+                    color: favorited ? colors.primary : metaColor,
+                  ),
+                ),
               _CheckMark(selected: selected),
             ],
           ),

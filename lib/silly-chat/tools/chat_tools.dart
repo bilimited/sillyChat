@@ -11,6 +11,7 @@ import 'data_tools.dart';
 import 'tool_catalog.dart';
 import 'tool_context.dart';
 import 'tool_error.dart';
+import 'web_tools.dart';
 import 'workspace_tools.dart';
 
 final chatToolsProvider = Provider(ChatTools.new);
@@ -28,6 +29,7 @@ class ChatTools {
     ...await ref.read(dataToolsProvider).definitions(characterId),
     ...await ref.read(chatHistoryToolsProvider).definitions(characterId),
     ...await ref.read(workspaceToolsProvider).definitions(characterId),
+    ...await ref.read(webToolsProvider).definitions(characterId),
     ...await ref
         .read(comfyToolsProvider)
         .definitions(characterId, imageReferences: imageReferences),
@@ -38,6 +40,7 @@ class ChatTools {
     ToolCallPart call, {
     required String conversationId,
     Set<String> imageReferences = const {},
+    ToolCallBudget? budget,
     bool Function()? isCancelled,
   }) async {
     if (!call.isComplete || call.arguments.length > 4 * 1024 * 1024) {
@@ -52,6 +55,7 @@ class ChatTools {
         conversationId: conversationId,
         toolCallId: call.id,
         imageReferences: imageReferences,
+        budget: budget,
         isCancelled: isCancelled,
       );
       return switch (category) {
@@ -63,6 +67,9 @@ class ChatTools {
             .execute(characterId, call.name, args, context: context),
         ToolCategory.workspace => await ref
             .read(workspaceToolsProvider)
+            .execute(characterId, call.name, args, context: context),
+        ToolCategory.web => await ref
+            .read(webToolsProvider)
             .execute(characterId, call.name, args, context: context),
         ToolCategory.comfy => await ref
             .read(comfyToolsProvider)

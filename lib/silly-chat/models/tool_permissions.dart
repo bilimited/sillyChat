@@ -9,6 +9,7 @@ final class ToolPermissions {
         ToolCategory.data,
         ToolCategory.chat,
         ToolCategory.workspace,
+        ToolCategory.web,
         ToolCategory.comfy,
       },
       allowedDirectories = const ['.'],

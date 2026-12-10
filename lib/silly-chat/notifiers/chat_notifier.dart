@@ -15,6 +15,7 @@ import '../models/attachment.dart';
 import '../repositories/attachment_repository.dart';
 import '../tools/chat_tools.dart';
 import '../tools/comfy_tools.dart';
+import '../tools/tool_context.dart';
 import '../tools/workspace_tool_definitions.dart';
 import 'chat_images.dart';
 import 'chat_reference.dart';
@@ -727,6 +728,8 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
             call.id,
       };
       var toolRounds = 0;
+      // 联网等外部调用的配额按回复重置，与轮次上限互补。
+      final toolBudget = ToolCallBudget();
       try {
         while (true) {
           checkStopped();
@@ -879,6 +882,7 @@ class ChatNotifier extends AsyncNotifier<Conversation?> {
               call,
               conversationId: id,
               imageReferences: toolImageReferences,
+              budget: toolBudget,
               isCancelled: () => _cancelReply,
             );
             round = round.withExecution(

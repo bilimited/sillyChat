@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../models/attachment.dart';
 import '../models/character.dart';
 import '../models/conversation.dart';
+import '../models/external_api_settings.dart';
 import '../models/file_reference.dart';
 import '../models/data_transfer.dart';
 import '../models/preset.dart';
@@ -443,6 +444,16 @@ class DataTransferRepository {
           await SettingsRepository(store).load();
         } else if (id == 'comfyui') {
           await ComfySettingsRepository(store).load();
+        } else if (id == 'external_api') {
+          // 只校验结构；联网密钥在系统凭证里，本来就不在数据包中。
+          final value = jsonDecode(
+            await File(p.join(stage.path, path)).readAsString(),
+          );
+          if (value is! Map<String, dynamic> ||
+              value['schemaVersion'] != ExternalApiSettings.schemaVersion) {
+            throw FormatException('联网服务设置格式无效：$path');
+          }
+          ExternalApiSettings.fromJson(value);
         } else {
           throw FormatException('未知设置：$path');
         }
