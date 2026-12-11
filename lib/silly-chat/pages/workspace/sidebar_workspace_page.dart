@@ -9,6 +9,7 @@ import '../../notifiers/workspace_notifier.dart';
 import '../../storage/json_file_store.dart';
 import '../../storage/workspace_file_store.dart';
 import '../../storage/workspace_file_transfer.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/file_reference/open_file_reference.dart';
 
 /// 侧边栏专用的创作空间：树状紧凑布局，不复用完整页面。
@@ -55,6 +56,12 @@ class _SidebarWorkspacePageState extends ConsumerState<SidebarWorkspacePage> {
     _selecting = false;
     _selected.clear();
   });
+
+  void _refresh() => ref.read(workspaceProvider.notifier).refresh();
+
+  /// 只保留根目录展开，其余层级收起。
+  void _collapseAll() =>
+      setState(() => _expanded.retainWhere((path) => path == _root));
 
   void _copy(Iterable<String> paths, {bool cut = false}) {
     ref.read(workspaceProvider.notifier).copy(paths, cut: cut);
@@ -393,59 +400,47 @@ class _SidebarWorkspacePageState extends ConsumerState<SidebarWorkspacePage> {
           : Icons.description_outlined;
 
   /// 行尾下拉：复制、粘贴与新建都作用在具体条目上，页面本身不记位置。
-  Widget _entryMenu(WorkspaceEntry entry) => PopupMenuButton<String>(
-    enabled: !_busy && !_selecting,
-    tooltip: '',
-    iconSize: 18,
-    padding: const EdgeInsets.all(5),
-    icon: const Icon(Icons.more_vert),
-    onSelected: (value) {
-      switch (value) {
-        case 'copy':
-          _copy([entry.path]);
-        case 'cut':
-          _copy([entry.path], cut: true);
-        case 'paste':
-          _paste(entry.path);
-        case 'newFile':
-          _create(directory: false, parent: entry.path);
-        case 'newFolder':
-          _create(directory: true, parent: entry.path);
-        case 'rename':
-          _move(entry, rename: true);
-        case 'move':
-          _move(entry, rename: false);
-        case 'download':
-          _download(entry);
-        case 'delete':
-          _delete(entry);
-      }
-    },
-    itemBuilder: (_) {
-      final clipboard = _clipboard;
-      return [
-        const PopupMenuItem(value: 'copy', child: Text('复制')),
-        const PopupMenuItem(value: 'cut', child: Text('剪切')),
-        if (entry.isDirectory)
-          PopupMenuItem(
-            value: 'paste',
-            enabled: clipboard != null,
-            child: const Text('粘贴到此文件夹'),
+  Widget _entryMenu(WorkspaceEntry entry) {
+    final enabled = !_busy && !_selecting;
+    return AppMenu(
+      triggerBuilder:
+          (context, menu) => IconButton(
+            tooltip: '',
+            iconSize: 18,
+            padding: const EdgeInsets.all(5),
+            onPressed: enabled ? menu.toggle : null,
+            isSelected: menu.isOpen,
+            icon: const Icon(Icons.more_vert),
           ),
-        const PopupMenuDivider(),
+      entries: [
+        AppMenuItem('复制', onTap: () => _copy([entry.path])),
+        AppMenuItem('剪切', onTap: () => _copy([entry.path], cut: true)),
+        if (entry.isDirectory)
+          AppMenuItem(
+            '粘贴到此文件夹',
+            enabled: _clipboard != null,
+            onTap: () => _paste(entry.path),
+          ),
+        const AppMenuDivider(),
         if (entry.isDirectory) ...[
-          const PopupMenuItem(value: 'newFile', child: Text('在此新建文件')),
-          const PopupMenuItem(value: 'newFolder', child: Text('在此新建文件夹')),
-          const PopupMenuDivider(),
+          AppMenuItem(
+            '在此新建文件',
+            onTap: () => _create(directory: false, parent: entry.path),
+          ),
+          AppMenuItem(
+            '在此新建文件夹',
+            onTap: () => _create(directory: true, parent: entry.path),
+          ),
+          const AppMenuDivider(),
         ],
-        const PopupMenuItem(value: 'rename', child: Text('重命名')),
-        const PopupMenuItem(value: 'move', child: Text('移动')),
+        AppMenuItem('重命名', onTap: () => _move(entry, rename: true)),
+        AppMenuItem('移动', onTap: () => _move(entry, rename: false)),
         if (!entry.isDirectory)
-          const PopupMenuItem(value: 'download', child: Text('下载')),
-        const PopupMenuItem(value: 'delete', child: Text('删除')),
-      ];
-    },
-  );
+          AppMenuItem('下载', onTap: () => _download(entry)),
+        AppMenuItem('删除', danger: true, onTap: () => _delete(entry)),
+      ],
+    );
+  }
 
   /// 一行只保留展开箭头（仅文件夹）、图标、文件名和省略号。
   Widget _row(WorkspaceEntry entry, int depth) {
@@ -528,54 +523,43 @@ class _SidebarWorkspacePageState extends ConsumerState<SidebarWorkspacePage> {
         icon: Icon(icon, size: 20),
       );
 
-  Widget _moreMenu(WorkspaceClipboard? clipboard) => PopupMenuButton<String>(
-    tooltip: '更多',
-    enabled: !_busy,
-    icon: const Icon(Icons.more_horiz, size: 20),
-    padding: const EdgeInsets.all(8),
-    onSelected: (value) {
-      switch (value) {
-        case 'paste':
-          _paste(_root);
-        case 'newFile':
-          _create(directory: false, parent: _root);
-        case 'newFolder':
-          _create(directory: true, parent: _root);
-        case 'upload':
-          _upload();
-        case 'refresh':
-          ref.read(workspaceProvider.notifier).refresh();
-        case 'collapse':
-          setState(() => _expanded.retainWhere((path) => path == _root));
-        case 'none':
-          _exitSelection();
-        case 'full':
-          widget.onOpenWorkspace?.call();
-      }
-    },
-    itemBuilder: (_) {
-      if (_selecting)
-        return const [
-          PopupMenuItem(value: 'none', child: Text('取消选择')),
-          PopupMenuItem(value: 'refresh', child: Text('刷新')),
-          PopupMenuItem(value: 'collapse', child: Text('全部折叠')),
-        ];
-      return [
-        PopupMenuItem(
-          value: 'paste',
-          enabled: !_busy && clipboard != null,
-          child: const Text('粘贴到根目录'),
+  Widget _moreMenu(WorkspaceClipboard? clipboard) => AppMenu(
+    width: 208,
+    triggerBuilder:
+        (context, menu) => IconButton(
+          tooltip: '更多',
+          padding: const EdgeInsets.all(8),
+          onPressed: _busy ? null : menu.toggle,
+          isSelected: menu.isOpen,
+          icon: const Icon(Icons.more_horiz, size: 20),
         ),
-        const PopupMenuItem(value: 'newFile', child: Text('在根目录新建文件')),
-        const PopupMenuItem(value: 'newFolder', child: Text('在根目录新建文件夹')),
-        const PopupMenuItem(value: 'upload', child: Text('上传文件到根目录')),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'refresh', child: Text('刷新')),
-        const PopupMenuItem(value: 'collapse', child: Text('全部折叠')),
+    entries: [
+      if (_selecting) ...[
+        AppMenuItem('取消选择', onTap: _exitSelection),
+        AppMenuItem('刷新', onTap: _refresh),
+        AppMenuItem('全部折叠', onTap: _collapseAll),
+      ] else ...[
+        AppMenuItem(
+          '粘贴到根目录',
+          enabled: !_busy && clipboard != null,
+          onTap: () => _paste(_root),
+        ),
+        AppMenuItem(
+          '在根目录新建文件',
+          onTap: () => _create(directory: false, parent: _root),
+        ),
+        AppMenuItem(
+          '在根目录新建文件夹',
+          onTap: () => _create(directory: true, parent: _root),
+        ),
+        AppMenuItem('上传文件到根目录', onTap: _upload),
+        const AppMenuDivider(),
+        AppMenuItem('刷新', onTap: _refresh),
+        AppMenuItem('全部折叠', onTap: _collapseAll),
         if (widget.onOpenWorkspace != null)
-          const PopupMenuItem(value: 'full', child: Text('打开完整创作空间')),
-      ];
-    },
+          AppMenuItem('打开完整创作空间', onTap: () => widget.onOpenWorkspace!.call()),
+      ],
+    ],
   );
 
   Widget _header(WorkspaceClipboard? clipboard) {

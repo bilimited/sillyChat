@@ -69,7 +69,6 @@ class ConversationHistory extends ConsumerStatefulWidget {
 class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
   final _expandedGroups = <String>{};
   final _selectedTypes = {..._ChatType.values};
-  final _menuController = MenuController();
   var _sort = _HistorySort.recent;
   String? _openGroupId;
   static const _transitionDuration = Duration(milliseconds: 220);
@@ -151,18 +150,14 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
               ),
             ),
           ),
-          AppMenuAnchor(
-            controller: _menuController,
-            builder:
-                (context, controller) => IconButton(
+          AppMenu(
+            width: 208,
+            triggerBuilder:
+                (context, menu) => IconButton(
                   key: const ValueKey('history-filter'),
                   tooltip: '筛选与排序',
-                  isSelected: controller.isOpen,
-                  onPressed:
-                      () =>
-                          controller.isOpen
-                              ? controller.close()
-                              : controller.open(),
+                  isSelected: menu.isOpen,
+                  onPressed: menu.toggle,
                   // 筛选生效时用圆点提示，避免与全部类型混淆。
                   icon: Badge(
                     isLabelVisible: _filtered,
@@ -170,18 +165,18 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
                     child: const Icon(Icons.tune_rounded, size: 20),
                   ),
                 ),
-            items: _filterItems(),
+            entries: _filterEntries(),
           ),
         ],
       ),
     );
   }
 
-  List<Widget> _filterItems() {
+  List<AppMenuEntry> _filterEntries() {
     return [
-      const MenuSectionLabel('聊天类型'),
+      const AppMenuHeader('聊天类型'),
       for (final type in _ChatType.values)
-        MenuCheckItem(
+        AppMenuCheck(
           label: type.label,
           value: _selectedTypes.contains(type),
           onChanged:
@@ -193,16 +188,14 @@ class _ConversationHistoryState extends ConsumerState<ConversationHistory> {
                 }
               }),
         ),
-      const Divider(height: 12),
-      const MenuSectionLabel('分组排序'),
+      const AppMenuDivider(),
+      const AppMenuHeader('分组排序'),
       for (final sort in _HistorySort.values)
-        MenuChoiceItem(
-          key: ValueKey('sort-${sort.name}'),
+        AppMenuChoice(
           label: sort.label,
           selected: sort == _sort,
           onSelected: () => setState(() => _sort = sort),
         ),
-      const SizedBox(height: 4),
     ];
   }
 

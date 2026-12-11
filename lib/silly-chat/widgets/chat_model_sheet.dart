@@ -39,9 +39,11 @@ const _trackInset = 12.0;
 const _trackHeight = 6.0;
 const _thumbRadius = 11.0;
 
-const _rowRadius = 16.0;
-const _cardRadius = 20.0;
+const _rowRadius = 12.0;
 const _sheetRadius = 28.0;
+
+/// 列表行统一的行内缩进，保证分组标题、模型行、思考强度行左边缘对齐。
+const _rowPadding = EdgeInsets.symmetric(horizontal: 8);
 
 /// 只列出已配置 Key 且带模型的服务商；选择与档位调整立即落盘。
 class ChatModelSheet extends ConsumerStatefulWidget {
@@ -202,7 +204,7 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                   Container(
                     width: 32,
                     height: 4,
-                    margin: const EdgeInsets.only(top: 12, bottom: 4),
+                    margin: const EdgeInsets.only(top: 12),
                     decoration: BoxDecoration(
                       color: colors.outlineVariant,
                       borderRadius: BorderRadius.circular(2),
@@ -213,18 +215,16 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                     error: _error,
                     onClose: () => Navigator.of(context).pop(),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _ReasoningCard(
-                      hint: hint,
-                      adjustable: efforts.length > 1,
-                      enabled: !_saving,
-                      efforts: efforts,
-                      selected: draft?.reasoningEffort,
-                      onChanged: changeEffort,
-                      onCommitted: () => _save(_draft),
-                    ),
+                  _ReasoningRow(
+                    hint: hint,
+                    adjustable: efforts.length > 1,
+                    enabled: !_saving,
+                    efforts: efforts,
+                    selected: draft?.reasoningEffort,
+                    onChanged: changeEffort,
+                    onCommitted: () => _save(_draft),
                   ),
+                  Divider(height: 1, color: colors.outlineVariant),
                   Expanded(
                     child: ListView(
                       controller: controller,
@@ -236,32 +236,25 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                             text: text,
                             count: '${favoriteRows.length} 个模型',
                           ),
-                          _GroupCard(
-                            children: [
-                              for (final row in favoriteRows)
-                                _ModelRow(
-                                  model: row.model,
-                                  provider: row.entry,
-                                  favorited: true,
-                                  selected:
-                                      draft?.model ==
-                                      ModelRef(
-                                        providerId: row.entry.id,
-                                        modelId: row.model.id,
-                                      ),
-                                  onTap:
-                                      _saving
-                                          ? null
-                                          : () => _selectModel(
-                                            row.entry,
-                                            row.model,
-                                          ),
-                                  onToggleFavorite:
-                                      () =>
-                                          _toggleFavorite(row.entry, row.model),
-                                ),
-                            ],
-                          ),
+                          for (final row in favoriteRows)
+                            _ModelRow(
+                              model: row.model,
+                              provider: row.entry,
+                              favorited: true,
+                              selected:
+                                  draft?.model ==
+                                  ModelRef(
+                                    providerId: row.entry.id,
+                                    modelId: row.model.id,
+                                  ),
+                              onTap:
+                                  _saving
+                                      ? null
+                                      : () =>
+                                          _selectModel(row.entry, row.model),
+                              onToggleFavorite:
+                                  () => _toggleFavorite(row.entry, row.model),
+                            ),
                         ],
                         _SectionTitle(label: '当前会话', text: text),
                         _DefaultRow(
@@ -306,27 +299,23 @@ class _ChatModelSheetState extends ConsumerState<ChatModelSheet> {
                               balance: entry.balance,
                               balanceAt: entry.balanceAt,
                             ),
-                            _GroupCard(
-                              children: [
-                                for (final model in entry.models)
-                                  _ModelRow(
-                                    model: model,
-                                    favorited: isFavorite(entry, model),
-                                    selected:
-                                        draft?.model ==
-                                        ModelRef(
-                                          providerId: entry.id,
-                                          modelId: model.id,
-                                        ),
-                                    onTap:
-                                        _saving
-                                            ? null
-                                            : () => _selectModel(entry, model),
-                                    onToggleFavorite:
-                                        () => _toggleFavorite(entry, model),
-                                  ),
-                              ],
-                            ),
+                            for (final model in entry.models)
+                              _ModelRow(
+                                model: model,
+                                favorited: isFavorite(entry, model),
+                                selected:
+                                    draft?.model ==
+                                    ModelRef(
+                                      providerId: entry.id,
+                                      modelId: model.id,
+                                    ),
+                                onTap:
+                                    _saving
+                                        ? null
+                                        : () => _selectModel(entry, model),
+                                onToggleFavorite:
+                                    () => _toggleFavorite(entry, model),
+                              ),
                           ],
                       ],
                     ),
@@ -354,24 +343,23 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    // 左右各留一个按钮宽度，标题才真正居中。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 2, 8, 10),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
       child: Row(
         children: [
+          const SizedBox(width: 48),
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  '选择模型',
-                  style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-                ),
+                Text('选择模型', style: text.bodyLarge),
                 if (error != null)
                   Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                    padding: const EdgeInsets.only(top: 4),
                     child: Text(
                       error!,
+                      textAlign: TextAlign.center,
                       style: text.bodySmall?.copyWith(color: colors.error),
                     ),
                   ),
@@ -399,9 +387,10 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// 思考强度：固定栏，不随模型列表滚动；档位数完全由服务商提供的档位列表决定。
-class _ReasoningCard extends StatelessWidget {
-  const _ReasoningCard({
+/// 思考强度：单行 ListTile 布局（标题 —— 滑块 —— 当前档位），不随模型列表滚动。
+/// 档位数完全由服务商提供的档位列表决定。
+class _ReasoningRow extends StatelessWidget {
+  const _ReasoningRow({
     required this.hint,
     required this.adjustable,
     required this.enabled,
@@ -427,70 +416,65 @@ class _ReasoningCard extends StatelessWidget {
         selected == null || !efforts.contains(selected)
             ? efforts.length ~/ 2
             : efforts.indexOf(selected!);
-    final label = efforts.isEmpty ? '' : reasoningEffortLabel(efforts[index]);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(_cardRadius),
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                '思考强度',
-                style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const Spacer(),
-              if (hint != null)
-                Flexible(
-                  child: Text(
-                    hint!,
-                    textAlign: TextAlign.right,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                )
-              else ...[
-                Text(
-                  label,
-                  style: text.bodySmall?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+    final trailing =
+        adjustable
+            ? Text.rich(
+              TextSpan(
+                text: reasoningEffortLabel(efforts[index]),
+                style: text.bodyMedium?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
                 ),
-                if (selected == null)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Text(
-                      '默认',
+                children: [
+                  if (selected == null)
+                    TextSpan(
+                      text: ' · 默认',
                       style: text.labelSmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                     ),
-                  ),
-              ],
-            ],
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            )
+            : Text(
+              hint ?? '',
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            );
+
+    return Padding(
+      // 左侧与列表内 ListTile 的文字起点对齐（16 列表内缩进 + 8 行内缩进）。
+      padding: const EdgeInsets.fromLTRB(24, 8, 16, 8),
+      child: Row(
+        children: [
+          Text('思考强度', style: text.bodyMedium),
+          const SizedBox(width: 4),
+          Expanded(
+            child: SizedBox(
+              height: 36,
+              child:
+                  adjustable
+                      ? _EffortSlider(
+                        efforts: efforts,
+                        index: index,
+                        enabled: enabled,
+                        onChanged: (i) => onChanged(efforts[i]),
+                        onCommitted: onCommitted,
+                      )
+                      : const SizedBox.shrink(),
+            ),
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child:
-                adjustable
-                    ? _EffortSlider(
-                      efforts: efforts,
-                      index: index,
-                      enabled: enabled,
-                      onChanged: (i) => onChanged(efforts[i]),
-                      onCommitted: onCommitted,
-                    )
-                    : const SizedBox(width: double.infinity),
+          const SizedBox(width: 8),
+          // 固定上限而不是 Flexible：否则剩余的弹性空间会被左右各分一半，
+          // 滑块宽度被无谓压缩；档位名与提示文案本身都很短。
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: trailing,
           ),
         ],
       ),
@@ -516,91 +500,49 @@ class _EffortSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
     final divisions = efforts.length - 1;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SliderTheme(
-          data: SliderThemeData(
-            trackHeight: _trackHeight,
-            activeTrackColor: colors.primary,
-            inactiveTrackColor: colors.surfaceContainerHighest,
-            disabledActiveTrackColor: colors.onSurface.withValues(alpha: 0.38),
-            disabledInactiveTrackColor: colors.onSurface.withValues(
-              alpha: 0.12,
-            ),
-            activeTickMarkColor: colors.onPrimary,
-            inactiveTickMarkColor: colors.outline,
-            thumbColor: colors.primary,
-            disabledThumbColor: colors.onSurface.withValues(alpha: 0.38),
-            overlayColor: colors.primary.withValues(alpha: 0.12),
-            // 轨道与档位点由同一个形状绘制，坐标不会彼此漂移。
-            trackShape: _EffortTrackShape(divisions: divisions),
-            tickMarkShape: const _EmptyTickMarkShape(),
-            thumbShape: const RoundSliderThumbShape(
-              enabledThumbRadius: _thumbRadius,
-              disabledThumbRadius: _thumbRadius,
-              elevation: 0,
-              pressedElevation: 0,
-            ),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
-            showValueIndicator: ShowValueIndicator.never,
-          ),
-          child: Slider(
-            value: index.toDouble(),
-            max: divisions.toDouble(),
-            divisions: divisions,
-            onChanged: enabled ? (value) => onChanged(value.round()) : null,
-            onChangeEnd: enabled ? (_) => onCommitted() : null,
-            semanticFormatterCallback:
-                (value) => reasoningEffortLabel(
-                  efforts[value.round().clamp(0, divisions)],
-                ),
-          ),
+    return SliderTheme(
+      data: SliderThemeData(
+        trackHeight: _trackHeight,
+        activeTrackColor: colors.primary,
+        inactiveTrackColor: colors.surfaceContainerHighest,
+        disabledActiveTrackColor: colors.onSurface.withValues(alpha: 0.38),
+        disabledInactiveTrackColor: colors.onSurface.withValues(alpha: 0.12),
+        activeTickMarkColor: colors.onPrimary,
+        inactiveTickMarkColor: colors.outline,
+        thumbColor: colors.primary,
+        disabledThumbColor: colors.onSurface.withValues(alpha: 0.38),
+        overlayColor: colors.primary.withValues(alpha: 0.12),
+        // 轨道与档位点由同一个形状绘制，坐标不会彼此漂移。
+        trackShape: _EffortTrackShape(divisions: divisions),
+        tickMarkShape: const _EmptyTickMarkShape(),
+        thumbShape: const RoundSliderThumbShape(
+          enabledThumbRadius: _thumbRadius,
+          disabledThumbRadius: _thumbRadius,
+          elevation: 0,
+          pressedElevation: 0,
         ),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final span = constraints.maxWidth - _trackInset * 2;
-            return SizedBox(
-              height: 16,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  for (var i = 0; i < efforts.length; i++)
-                    Positioned(
-                      left: _trackInset + span * (i / divisions),
-                      top: 0,
-                      child: FractionalTranslation(
-                        translation: const Offset(-0.5, 0),
-                        child: Text(
-                          reasoningEffortLabel(efforts[i]),
-                          style:
-                              i == index
-                                  ? text.labelSmall?.copyWith(
-                                    color: colors.onSurface,
-                                    fontWeight: FontWeight.w600,
-                                  )
-                                  : text.labelSmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 6),
-      ],
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+        showValueIndicator: ShowValueIndicator.never,
+      ),
+      child: Slider(
+        value: index.toDouble(),
+        max: divisions.toDouble(),
+        divisions: divisions,
+        onChanged: enabled ? (value) => onChanged(value.round()) : null,
+        onChangeEnd: enabled ? (_) => onCommitted() : null,
+        semanticFormatterCallback:
+            (value) => reasoningEffortLabel(
+              efforts[value.round().clamp(0, divisions)],
+            ),
+      ),
     );
   }
 }
 
 /// 圆头双色轨道 + 档位点。不用弹性布局，拇指中心恒为 `left + value * width`，
-/// 因此标签按同一公式定位就能与档位点精确重合。
+/// 因此档位点按同一公式定位就能与拇指精确重合。
 class _EffortTrackShape extends SliderTrackShape with BaseSliderTrackShape {
   const _EffortTrackShape({required this.divisions});
 
@@ -751,7 +693,7 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 20, 8, 8),
+      padding: const EdgeInsets.fromLTRB(8, 18, 8, 2),
       child: Row(
         children: [
           if (providerId != null) ...[
@@ -792,39 +734,6 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_cardRadius),
-      child: Material(
-        color: colors.surfaceContainerLowest,
-        child: Column(
-          children: [
-            for (var i = 0; i < children.length; i++) ...[
-              if (i > 0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: colors.outlineVariant,
-                  ),
-                ),
-              children[i],
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _DefaultRow extends StatelessWidget {
   const _DefaultRow({required this.selected, required this.onTap});
 
@@ -834,67 +743,22 @@ class _DefaultRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_cardRadius),
-      child: Material(
-        color: colors.surfaceContainerLowest,
-        child: _ModelSurface(
-          selected: selected,
-          radius: _cardRadius,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    // 选中行本身已是 secondaryContainer，图标底改为轻覆盖层，
-                    // 否则两块同色会糊在一起看不出图标容器。
-                    color:
-                        selected
-                            ? colors.onSecondaryContainer.withValues(
-                              alpha: 0.10,
-                            )
-                            : colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.tune,
-                    size: 20,
-                    color:
-                        selected
-                            ? colors.onSecondaryContainer
-                            : colors.onPrimaryContainer,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    '跟随默认模型',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color:
-                          selected
-                              ? colors.onSecondaryContainer
-                              : colors.onSurface,
-                    ),
-                  ),
-                ),
-                _CheckMark(selected: selected),
-              ],
-            ),
-          ),
-        ),
+    return ListTile(
+      selected: selected,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_rowRadius),
       ),
+      selectedTileColor: colors.secondaryContainer,
+      contentPadding: _rowPadding,
+      leading: const Icon(Icons.tune, size: 20),
+      title: const Text('跟随默认模型'),
+      trailing: selected ? const Icon(Icons.check, size: 20) : null,
+      onTap: onTap,
     );
   }
 }
 
+/// 普通 ListTile 行：标题为模型名，收藏分组额外用副标题标出来源服务商。
 class _ModelRow extends StatelessWidget {
   const _ModelRow({
     required this.model,
@@ -918,156 +782,68 @@ class _ModelRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final compact = onToggleFavorite != null;
-    final rowColor = selected ? colors.onSecondaryContainer : colors.onSurface;
-    final metaColor =
-        selected
-            ? colors.onSecondaryContainer.withValues(alpha: 0.7)
-            : colors.onSurfaceVariant;
+    final metaColor = colors.onSurfaceVariant;
 
-    return _ModelSurface(
+    return ListTile(
       selected: selected,
-      radius: _rowRadius,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            compact ? 6 : 10,
-            compact ? 10 : 16,
-            compact ? 6 : 10,
-          ),
-          child: Row(
-            children: [
-              if (provider != null) ...[
-                ProviderLogo(providerId: provider!.id, size: 18),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    text: model.name ?? model.id,
-                    children: [
-                      if (provider != null)
-                        TextSpan(
-                          text: '  ${provider!.name}',
-                          style: text.labelSmall?.copyWith(color: metaColor),
-                        ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: rowColor,
-                  ),
-                ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_rowRadius),
+      ),
+      selectedTileColor: colors.secondaryContainer,
+      contentPadding: _rowPadding,
+      leading:
+          provider == null
+              ? null
+              : ProviderLogo(providerId: provider!.id, size: 20),
+      title: Text(
+        model.name ?? model.id,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+      ),
+      subtitle:
+          provider == null
+              ? null
+              : Text(
+                provider!.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.labelSmall?.copyWith(color: metaColor),
               ),
-              _CapabilityIcons(model: model, selected: selected),
-              if (onToggleFavorite != null)
-                IconButton(
-                  key: ValueKey('favorite-${provider?.id}-${model.id}'),
-                  onPressed: onToggleFavorite,
-                  tooltip: favorited ? '取消收藏' : '收藏',
-                  iconSize: 20,
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
-                  ),
-                  icon: Icon(
-                    favorited ? Icons.star : Icons.star_border,
-                    color: favorited ? colors.primary : metaColor,
-                  ),
-                ),
-              _CheckMark(selected: selected),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 选中底色统一在这里做过渡，避免每行各写一套动画。
-class _ModelSurface extends StatelessWidget {
-  const _ModelSurface({
-    required this.selected,
-    required this.radius,
-    required this.onTap,
-    required this.child,
-  });
-
-  final bool selected;
-  final double radius;
-  final VoidCallback? onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final borderRadius = BorderRadius.circular(radius);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      decoration: BoxDecoration(
-        color: selected ? colors.secondaryContainer : Colors.transparent,
-        borderRadius: borderRadius,
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(borderRadius: borderRadius, onTap: onTap, child: child),
-      ),
-    );
-  }
-}
-
-class _CheckMark extends StatelessWidget {
-  const _CheckMark({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 22,
-      height: 22,
-      child: AnimatedScale(
-        scale: selected ? 1 : 0.6,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutBack,
-        child: AnimatedOpacity(
-          opacity: selected ? 1 : 0,
-          duration: const Duration(milliseconds: 160),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.primary,
-              shape: BoxShape.circle,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _CapabilityIcons(model: model, color: metaColor),
+          if (onToggleFavorite != null)
+            IconButton(
+              key: ValueKey('favorite-${provider?.id}-${model.id}'),
+              onPressed: onToggleFavorite,
+              tooltip: favorited ? '取消收藏' : '收藏',
+              iconSize: 20,
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              icon: Icon(
+                favorited ? Icons.star : Icons.star_border,
+                color: favorited ? colors.primary : metaColor,
+              ),
             ),
-            child: Icon(Icons.check, size: 14, color: colors.onPrimary),
-          ),
-        ),
+          if (selected) const Icon(Icons.check, size: 20),
+        ],
       ),
+      onTap: onTap,
     );
   }
 }
 
 class _CapabilityIcons extends StatelessWidget {
-  const _CapabilityIcons({required this.model, required this.selected});
+  const _CapabilityIcons({required this.model, required this.color});
 
   final ModelDescriptor model;
-  final bool selected;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final color =
-        selected
-            ? colors.onSecondaryContainer.withValues(alpha: 0.75)
-            : colors.onSurfaceVariant;
     final flags = <IconData>[
       if (model.supportsImages == true) Icons.image_outlined,
       if (model.supportsTools == true) Icons.build_outlined,
