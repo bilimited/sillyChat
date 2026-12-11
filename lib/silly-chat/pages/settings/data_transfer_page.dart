@@ -20,10 +20,15 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
   final _export = DataCategory.values.toSet();
   final _import = DataCategory.values.toSet();
   bool _deleteOriginal = false;
+  bool _providerKeys = false;
   bool _busy = false;
   String? _message;
 
-  Future<bool> _confirm(String title, String message) async =>
+  Future<bool> _confirm(
+    String title,
+    String message, {
+    String confirmLabel = '继续导入',
+  }) async =>
       await showDialog<bool>(
         context: context,
         builder:
@@ -37,7 +42,7 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('继续导入'),
+                  child: Text(confirmLabel),
                 ),
               ],
             ),
@@ -60,18 +65,32 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
   }
 
   Future<void> _save() => _run(() async {
-    final bytes = await ref
+    if (_providerKeys &&
+        !await _confirm(
+          '确认导出服务商密钥？',
+          '压缩包将包含本机所有已配置服务商的 API Key，以明文保存。'
+              '拿到压缩包的人可以直接读取并使用这些密钥。\n\n'
+              '请确认保存位置可信，不要上传网盘、发到聊天软件或公开分享。',
+          confirmLabel: '继续导出',
+        ))
+      return null;
+    if (!mounted) return null;
+    final result = await ref
         .read(dataTransferProvider.notifier)
-        .export(Set.of(_export));
+        .export(Set.of(_export), includeProviderKeys: _providerKeys);
     final directory = await ref.read(dataDirectoryProvider.future);
     final saved = await ref
         .read(workspaceFileTransferProvider)
         .save(
           'sillychat-${DateTime.now().millisecondsSinceEpoch}.zip',
-          bytes,
+          result.bytes,
           dataDirectory: directory,
         );
-    return saved ? '导出完成' : null;
+    if (!saved) return null;
+    if (!_providerKeys) return '导出完成';
+    return result.providerKeyCount == 0
+        ? '导出完成（本机没有已配置的服务商密钥）'
+        : '导出完成，含 ${result.providerKeyCount} 个服务商密钥';
   });
 
   Future<void> _load() => _run(() async {
@@ -93,7 +112,7 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
     }
     final selected = Set.of(_import);
     // 先解析清单，格式错误时不会进入删除确认。
-    DataTransferRepository(
+    final package = DataTransferRepository(
       await ref.read(dataDirectoryProvider.future),
     ).parse(bytes, selected);
     if (!mounted) return null;
@@ -104,28 +123,65 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
         ))
       return null;
     if (!mounted) return null;
+    final keyCount = package.providerKeys?.length ?? 0;
+    if (_providerKeys &&
+        keyCount > 0 &&
+        !await _confirm(
+          '导入服务商密钥？',
+          '压缩包包含 $keyCount 个服务商的密钥，导入后将覆盖本机同名服务商的密钥。\n\n'
+              '这些密钥来自明文文件，只应在你自己导出的备份上使用。',
+        ))
+      return null;
+    if (!mounted) return null;
     final notifier = ref.read(dataTransferProvider.notifier);
-    final warnings = await notifier.import(
+    var outcome = await notifier.import(
       bytes,
       selected,
       deleteOriginal: _deleteOriginal,
+      includeProviderKeys: _providerKeys,
     );
-    if (warnings.isNotEmpty) {
+    if (outcome.warnings.isNotEmpty) {
       if (!mounted ||
           !await _confirm(
             '部分引用的数据缺失',
-            '当前尚未导入。可补选相关分类或确认保留缺失引用：\n${warnings.join('\n')}',
+            '当前尚未导入。可补选相关分类或确认保留缺失引用：\n${outcome.warnings.join('\n')}',
           ))
         return null;
-      await notifier.import(
+      outcome = await notifier.import(
         bytes,
         selected,
         deleteOriginal: _deleteOriginal,
+        includeProviderKeys: _providerKeys,
         acceptMissingReferences: true,
       );
     }
-    return '导入完成';
+    final notes = [
+      if (package.providerKeys != null && !_providerKeys)
+        '数据包中的服务商密钥未导入（未勾选迁移密钥）',
+      if (outcome.keyErrors.isNotEmpty) ...{
+        '以下服务商密钥未写入：',
+        ...outcome.keyErrors,
+      },
+    ];
+    return notes.isEmpty ? '导入完成' : '导入完成\n\n${notes.join('\n')}';
   });
+
+  Future<void> _toggleProviderKeys(bool? value) async {
+    if (value != true) {
+      setState(() => _providerKeys = false);
+      return;
+    }
+    if (!await _confirm(
+      '迁移服务商密钥？',
+      '勾选后，所有服务商的 API Key 会以明文随压缩包导出和导入，'
+          '任何拿到压缩包的人都能读取并使用它们。\n\n'
+          '导入时本机同名服务商的密钥会被覆盖。仅限在自己完全信任的设备之间迁移，'
+          '不要把压缩包上传网盘、发到聊天软件或公开分享。',
+      confirmLabel: '我明白风险',
+    ))
+      return;
+    if (mounted) setState(() => _providerKeys = true);
+  }
 
   List<Widget> _options(Set<DataCategory> selected) => [
     for (final category in DataCategory.values)
@@ -149,7 +205,14 @@ class _DataTransferPageState extends ConsumerState<DataTransferPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('新版数据以 ZIP 压缩包交换。设置不包含 API 密钥，导入后需在本机配置。'),
+          const Text('新版数据以 ZIP 压缩包交换。服务商密钥默认不在包内，可在下方显式勾选一并迁移。'),
+          const SizedBox(height: 8),
+          CheckboxListTile(
+            title: const Text('同时导入/导出服务商密钥'),
+            subtitle: const Text('默认关闭。开启后密钥以明文随压缩包迁移，导入会覆盖本机同名密钥'),
+            value: _providerKeys,
+            onChanged: _busy ? null : _toggleProviderKeys,
+          ),
           const SizedBox(height: 16),
           Text('导出', style: Theme.of(context).textTheme.titleLarge),
           ..._options(_export),

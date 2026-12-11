@@ -17,18 +17,10 @@ class WorkspacePage extends ConsumerStatefulWidget {
     super.key,
     this.selectFile = false,
     this.selectDirectory = false,
-    this.embedded = false,
-    this.onExpand,
   });
 
   final bool selectFile;
   final bool selectDirectory;
-
-  /// 嵌入侧边栏等容器时省略页面骨架，只保留浏览与操作区域。
-  final bool embedded;
-
-  /// 嵌入式模式下进入完整页面的入口；为空时不显示。
-  final VoidCallback? onExpand;
 
   @override
   ConsumerState<WorkspacePage> createState() => _WorkspacePageState();
@@ -45,8 +37,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
   @override
   void initState() {
     super.initState();
-    // 侧边栏较窄，列表比网格更易读。
-    _grid = !widget.embedded;
+    _grid = true;
   }
 
   void _toggleSelection(WorkspaceEntry entry) {
@@ -555,18 +546,9 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(workspaceProvider);
-    final clipboard = ref.read(workspaceProvider.notifier).clipboard;
+    final clipboardListenable =
+        ref.read(workspaceProvider.notifier).clipboardListenable;
     final listing = ref.watch(workspaceDirectoryProvider(_path));
-    if (widget.embedded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _embeddedHeader(),
-          Expanded(child: _content(clipboard, listing)),
-        ],
-      );
-    }
     return PopScope(
       canPop: _path == '.' && !_busy && !_selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -600,12 +582,16 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1000),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _breadcrumbs(),
-                  Expanded(child: _content(clipboard, listing)),
-                ],
+              child: ValueListenableBuilder<WorkspaceClipboard?>(
+                valueListenable: clipboardListenable,
+                builder:
+                    (context, clipboard, _) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _breadcrumbs(),
+                        Expanded(child: _content(clipboard, listing)),
+                      ],
+                    ),
               ),
             ),
           ),
@@ -614,15 +600,10 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     );
   }
 
-  /// 页面 AppBar 与侧边栏紧凑头部共用的操作集合。
-  List<Widget> _actions(WorkspaceListing? listing, {bool compact = false}) {
+  /// 页面 AppBar 的操作集合。
+  List<Widget> _actions(WorkspaceListing? listing) {
     Widget icon(String tooltip, IconData data, VoidCallback? onPressed) =>
-        IconButton(
-          tooltip: tooltip,
-          onPressed: onPressed,
-          visualDensity: compact ? VisualDensity.compact : null,
-          icon: Icon(data, size: compact ? 20 : null),
-        );
+        IconButton(tooltip: tooltip, onPressed: onPressed, icon: Icon(data));
     return [
       if (widget.selectDirectory)
         TextButton(
@@ -642,13 +623,11 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
         Icons.refresh,
         _busy ? null : () => ref.read(workspaceProvider.notifier).refresh(),
       ),
-      if (compact && widget.onExpand != null)
-        icon('打开完整创作空间', Icons.open_in_full, _busy ? null : widget.onExpand),
       if (!_choosing && !_selecting)
         PopupMenuButton<String>(
           tooltip: '新建或上传',
           enabled: !_busy,
-          icon: Icon(Icons.add, size: compact ? 20 : null),
+          icon: const Icon(Icons.add),
           onSelected: (value) {
             switch (value) {
               case 'file':
@@ -669,30 +648,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     ];
   }
 
-  /// 侧边栏内的紧凑头部：面包屑与常用操作共用一行。
-  Widget _embeddedHeader() {
-    if (_selecting) {
-      return Row(
-        children: [
-          IconButton(
-            tooltip: '退出多选',
-            onPressed: _busy ? null : _exitSelection,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.close, size: 20),
-          ),
-          Expanded(child: Text('已选择 ${_selected.length} 项')),
-        ],
-      );
-    }
-    return Row(
-      children: [
-        Expanded(child: _breadcrumbs()),
-        ..._actions(null, compact: true),
-      ],
-    );
-  }
-
-  /// 目录内容区域；页面与嵌入式两种骨架共用。
+  /// 目录内容区域。
   Widget _content(
     WorkspaceClipboard? clipboard,
     AsyncValue<WorkspaceListing> listing,

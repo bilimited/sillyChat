@@ -438,7 +438,11 @@ void main() {
           await Directory('${directory.path}/import-target').create();
       final importer = DataTransferRepository(target);
       expect(
-        await importer.import(backup, categories, deleteOriginal: false),
+        (await importer.import(
+          backup,
+          categories,
+          deleteOriginal: false,
+        )).warnings,
         isEmpty,
       );
       final imported = ConversationRepository(

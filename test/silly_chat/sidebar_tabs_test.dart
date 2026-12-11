@@ -79,4 +79,84 @@ void main() {
     expect(find.text('会话一'), findsOneWidget);
     expect(find.text('新聊天'), findsOneWidget);
   });
+
+  testWidgets('侧边栏创作空间按树状展开文件夹', (tester) async {
+    final directory = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('silly-tree-'),
+    );
+    addTearDown(() => directory!.delete(recursive: true));
+    await tester.runAsync(() async {
+      final nested = Directory('${directory!.path}/workspace/notes');
+      await nested.create(recursive: true);
+      await File('${nested.path}/第一章.md').writeAsString('# 第一章');
+    });
+    await tester.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dataDirectoryProvider.overrideWith((ref) async => directory!),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            drawer: AppSidebar(
+              onNewChat: () {},
+              onOpenCharacters: () {},
+              onOpenWorkspace: () {},
+            ),
+            body: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+    tester.firstState<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await _settleIo(tester);
+
+    await tester.tap(find.byKey(const ValueKey('sidebar-tab-workspace')));
+    await _settleIo(tester);
+
+    // 顶部只剩“更多”；新建、复制、粘贴都在行尾下拉里。
+    expect(find.byTooltip('更多'), findsOneWidget);
+    expect(find.byTooltip('新建文件'), findsNothing);
+    expect(find.byTooltip('新建文件夹'), findsNothing);
+    expect(find.byTooltip('刷新'), findsNothing);
+    expect(find.byTooltip('打开完整创作空间'), findsNothing);
+    expect(find.byTooltip('网格显示'), findsNothing);
+
+    // 折叠状态只显示文件夹行，展开后才出现子文件。
+    final folder = find.byKey(const ValueKey('workspace-tree-notes'));
+    expect(folder, findsOneWidget);
+    expect(find.text('第一章.md'), findsNothing);
+
+    // 文件夹行下拉：复制、剪切、粘贴与新建都作用在此文件夹。
+    await tester.tap(
+      find.descendant(of: folder, matching: find.byIcon(Icons.more_vert)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制'), findsOneWidget);
+    expect(find.text('粘贴到此文件夹'), findsOneWidget);
+    expect(find.text('在此新建文件'), findsOneWidget);
+
+    // 复制只更新剪贴板，不重读目录：立刻出现状态提示且没有加载动画。
+    await tester.tap(find.text('复制'));
+    await tester.pump();
+    expect(find.text('已复制 1 项'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.tap(folder);
+    await _settleIo(tester);
+    expect(find.text('第一章.md'), findsOneWidget);
+
+    // 文件行没有“粘贴到此文件夹”，但有下载。
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('workspace-tree-notes/第一章.md')),
+        matching: find.byIcon(Icons.more_vert),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('下载'), findsOneWidget);
+    expect(find.text('粘贴到此文件夹'), findsNothing);
+  });
 }

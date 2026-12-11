@@ -15,11 +15,13 @@ import '../repositories/provider_repository.dart';
 import '../repositories/settings_repository.dart';
 import '../repositories/shortcut_repository.dart';
 import '../repositories/workspace_repository.dart';
+import '../storage/credential_store.dart';
 import '../storage/json_file_store.dart';
 import 'chat_notifier.dart';
 import 'chat_images.dart';
 import 'chat_connection.dart';
 import 'chat_reply_state.dart';
+import 'provider_notifier.dart';
 import 'workspace_notifier.dart';
 
 final dataTransferProvider = NotifierProvider<DataTransferNotifier, bool>(
@@ -42,46 +44,98 @@ class DataTransferNotifier extends Notifier<bool> {
     }
   }
 
-  Future<Uint8List> export(Set<DataCategory> selected) =>
-      _run((repository) => repository.export(selected));
+  Future<({Uint8List bytes, int providerKeyCount})> export(
+    Set<DataCategory> selected, {
+    required bool includeProviderKeys,
+  }) => _run((repository) async {
+    final keys = includeProviderKeys ? await _readProviderKeys() : null;
+    return (
+      bytes: await repository.export(selected, providerKeys: keys),
+      providerKeyCount: keys?.length ?? 0,
+    );
+  });
 
-  Future<List<String>> import(
+  /// 只收集当前所有服务商已配置的密钥；单个读取失败时中止，避免导出残缺备份。
+  Future<Map<String, String>> _readProviderKeys() async {
+    final profiles =
+        (await (await ref.read(providerRepositoryProvider.future)).list())
+            .items;
+    final credentials = ref.read(credentialStoreProvider);
+    final keys = <String, String>{};
+    for (final profile in profiles) {
+      String? key;
+      try {
+        key = (await credentials.read(profile.id))?.trim();
+      } catch (error) {
+        throw StateError('读取「${profile.name}」的密钥失败：$error');
+      }
+      if (key != null && key.isNotEmpty) keys[profile.id] = key;
+    }
+    return keys;
+  }
+
+  Future<DataImportResult> import(
     Uint8List bytes,
     Set<DataCategory> selected, {
     required bool deleteOriginal,
+    required bool includeProviderKeys,
     bool acceptMissingReferences = false,
   }) => _run((repository) async {
     if (ref.read(activeRepliesProvider).isNotEmpty)
       throw StateError('有会话正在生成，请等待完成或停止生成后再导入');
-    final warnings = await repository.import(
+    final result = await repository.import(
       bytes,
       selected,
       deleteOriginal: deleteOriginal,
       acceptMissingReferences: acceptMissingReferences,
     );
-    if (warnings.isEmpty) {
-      ref.invalidate(chatProvider);
-      for (final provider in [
-        characterRepositoryProvider,
-        chatGroupRepositoryProvider,
-        lorebookRepositoryProvider,
-        shortcutRepositoryProvider,
-        conversationRepositoryProvider,
-        settingsRepositoryProvider,
-        presetRepositoryProvider,
-        providerRepositoryProvider,
-        comfySettingsRepositoryProvider,
-        comfyWorkflowRepositoryProvider,
-        attachmentRepositoryProvider,
-        workspaceRepositoryProvider,
-      ]) {
-        ref.invalidate(provider);
-      }
-      ref.invalidate(attachmentFileProvider);
-      ref.invalidate(chatImageProvider);
-      ref.invalidate(chatConnectionsProvider);
-      ref.invalidate(workspaceProvider);
+    if (result.warnings.isNotEmpty) return result;
+    ref.invalidate(chatProvider);
+    for (final provider in [
+      characterRepositoryProvider,
+      chatGroupRepositoryProvider,
+      lorebookRepositoryProvider,
+      shortcutRepositoryProvider,
+      conversationRepositoryProvider,
+      settingsRepositoryProvider,
+      presetRepositoryProvider,
+      providerRepositoryProvider,
+      comfySettingsRepositoryProvider,
+      comfyWorkflowRepositoryProvider,
+      attachmentRepositoryProvider,
+      workspaceRepositoryProvider,
+    ]) {
+      ref.invalidate(provider);
     }
-    return warnings;
+    ref.invalidate(attachmentFileProvider);
+    ref.invalidate(chatImageProvider);
+    ref.invalidate(chatConnectionsProvider);
+    ref.invalidate(workspaceProvider);
+    final keys = includeProviderKeys ? result.providerKeys : null;
+    if (keys == null || keys.isEmpty) return result;
+    // 数据已提交；密钥逐项写入系统凭证，失败只报告受影响的服务商。
+    final names = <String, String>{
+      for (final entry
+          in (await (await ref.read(providerRepositoryProvider.future)).list())
+              .items)
+        entry.id: entry.name,
+    };
+    final credentials = ref.read(credentialStoreProvider);
+    final errors = <String>[];
+    for (final entry in keys.entries) {
+      final name = names[entry.key];
+      if (name == null) {
+        errors.add('服务商 ${entry.key} 不存在，已跳过');
+        continue;
+      }
+      try {
+        await credentials.write(entry.key, entry.value);
+      } catch (error) {
+        errors.add('$name：$error');
+      }
+    }
+    // 至少写入一项时刷新视图；全部跳过则界面状态没有变化。
+    if (errors.length != keys.length) ref.invalidate(providersProvider);
+    return result.withKeyErrors(errors);
   });
 }

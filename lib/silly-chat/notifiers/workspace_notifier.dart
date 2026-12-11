@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/workspace_file.dart';
@@ -28,11 +27,18 @@ final workspaceFileProvider = FutureProvider.autoDispose
     });
 
 class WorkspaceNotifier extends Notifier<int> {
-  WorkspaceClipboard? _clipboard;
-  WorkspaceClipboard? get clipboard => _clipboard;
+  /// 剪贴板只影响操作入口，不改变目录内容，因此单独通知，
+  /// 免得复制/剪切把整棵文件树重新读一遍造成闪烁。
+  final ValueNotifier<WorkspaceClipboard?> _clipboard =
+      ValueNotifier<WorkspaceClipboard?>(null);
+  ValueListenable<WorkspaceClipboard?> get clipboardListenable => _clipboard;
+  WorkspaceClipboard? get clipboard => _clipboard.value;
 
   @override
-  int build() => 0;
+  int build() {
+    ref.onDispose(_clipboard.dispose);
+    return 0;
+  }
 
   void refresh() => state++;
 
@@ -86,12 +92,11 @@ class WorkspaceNotifier extends Notifier<int> {
       WorkspaceFileStore.validatePath(path);
       if (path == '.') throw const FormatException('不能复制或剪切根目录');
     }
-    _clipboard = WorkspaceClipboard(selected, cut: cut);
-    state++;
+    _clipboard.value = WorkspaceClipboard(selected, cut: cut);
   }
 
   Future<WorkspaceBatchResult> paste(String directory) async {
-    final snapshot = _clipboard;
+    final snapshot = _clipboard.value;
     if (snapshot == null) throw const FormatException('剪贴板为空');
     return _change((repository) async {
       final result = await repository.paste(
@@ -99,12 +104,14 @@ class WorkspaceNotifier extends Notifier<int> {
         directory,
         cut: snapshot.cut,
       );
-      if (ref.mounted && snapshot.cut && identical(_clipboard, snapshot)) {
+      if (ref.mounted &&
+          snapshot.cut &&
+          identical(_clipboard.value, snapshot)) {
         final remaining =
             snapshot.paths
                 .where((path) => !result.completed.contains(path))
                 .toList();
-        _clipboard =
+        _clipboard.value =
             remaining.isEmpty ? null : WorkspaceClipboard(remaining, cut: true);
       }
       return result;

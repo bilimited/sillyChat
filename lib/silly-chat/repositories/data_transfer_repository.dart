@@ -35,6 +35,9 @@ class DataTransferRepository {
   static const maxBytes = 512 * 1024 * 1024;
   static const maxFiles = 20000;
 
+  /// 服务商密钥明文单独一个根文件，不进入任何数据分类目录。
+  static const providerKeysPath = 'provider_keys.json';
+
   Future<Map<String, Uint8List>> _snapshot({
     Set<DataCategory>? selected,
   }) async {
@@ -82,37 +85,43 @@ class DataTransferRepository {
     return files;
   }
 
-  Future<Uint8List> export(Set<DataCategory> selected) =>
-      DataAccess.forDirectory(directory).run(() async {
-        if (selected.isEmpty) throw const FormatException('请至少选择一项');
-        final files = await _snapshot(selected: selected);
-        files.removeWhere(
-          (path, _) => !selected.contains(DataCategory.forPath(path)),
-        );
-        _checkSize(files);
-        final archive = Archive();
-        final manifest = utf8.encode(
-          jsonEncode({
-            'format': 'SillyChatNext',
-            'schemaVersion': 1,
-            'categories': selected.map((category) => category.name).toList(),
-            'files': {
-              for (final entry in files.entries)
-                entry.key: sha256.convert(entry.value).toString(),
-            },
-          }),
-        );
-        archive.addFile(
-          ArchiveFile('manifest.json', manifest.length, manifest),
-        );
-        for (final entry in files.entries) {
-          archive.addFile(
-            ArchiveFile(entry.key, entry.value.length, entry.value)
-              ..isFile = !entry.key.endsWith('/'),
-          );
-        }
-        return Uint8List.fromList(ZipEncoder().encode(archive)!);
-      });
+  Future<Uint8List> export(
+    Set<DataCategory> selected, {
+    Map<String, String>? providerKeys,
+  }) => DataAccess.forDirectory(directory).run(() async {
+    if (selected.isEmpty) throw const FormatException('请至少选择一项');
+    final files = await _snapshot(selected: selected);
+    files.removeWhere(
+      (path, _) => !selected.contains(DataCategory.forPath(path)),
+    );
+    // 密钥由调用方显式传入；默认不导出，避免误把明文密钥写进备份。
+    if (providerKeys != null && providerKeys.isNotEmpty) {
+      files[providerKeysPath] = Uint8List.fromList(
+        utf8.encode(jsonEncode({'schemaVersion': 1, 'keys': providerKeys})),
+      );
+    }
+    _checkSize(files);
+    final archive = Archive();
+    final manifest = utf8.encode(
+      jsonEncode({
+        'format': 'SillyChatNext',
+        'schemaVersion': 1,
+        'categories': selected.map((category) => category.name).toList(),
+        'files': {
+          for (final entry in files.entries)
+            entry.key: sha256.convert(entry.value).toString(),
+        },
+      }),
+    );
+    archive.addFile(ArchiveFile('manifest.json', manifest.length, manifest));
+    for (final entry in files.entries) {
+      archive.addFile(
+        ArchiveFile(entry.key, entry.value.length, entry.value)
+          ..isFile = !entry.key.endsWith('/'),
+      );
+    }
+    return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  });
 
   void _checkSize(Map<String, Uint8List> files) {
     if (files.length > maxFiles ||
@@ -121,7 +130,7 @@ class DataTransferRepository {
     }
   }
 
-  Map<String, Uint8List> parse(Uint8List bytes, Set<DataCategory> selected) {
+  DataPackage parse(Uint8List bytes, Set<DataCategory> selected) {
     if (selected.isEmpty) throw const FormatException('请至少选择一项');
     if (bytes.length > maxBytes) throw const FormatException('压缩包最多 512 MB');
     final decoder = ZipDecoder();
@@ -154,6 +163,7 @@ class DataTransferRepository {
           (file.isFile && directoryEntry))
         throw const FormatException('数据包只能包含普通文件');
       if (file.name != 'manifest.json' &&
+          file.name != providerKeysPath &&
           DataCategory.forPath(file.name) == null)
         throw FormatException('未知数据分类：${file.name}');
       size += file.size;
@@ -183,6 +193,12 @@ class DataTransferRepository {
     if (hashes.length != files.length)
       throw const FormatException('数据包文件清单不完整');
     for (final entry in files.entries) {
+      // 密钥文件不参与分类过滤，但仍要校验内容哈希。
+      if (entry.key == providerKeysPath) {
+        if (hashes[entry.key] != sha256.convert(entry.value).toString())
+          throw FormatException('数据包文件校验失败：${entry.key}');
+        continue;
+      }
       if (!categories.contains(DataCategory.forPath(entry.key)) ||
           hashes[entry.key] != sha256.convert(entry.value).toString())
         throw FormatException('数据包文件校验失败：${entry.key}');
@@ -190,21 +206,49 @@ class DataTransferRepository {
           (entry.key.endsWith('.tmp') || entry.key.endsWith('.bak')))
         throw const FormatException('数据包包含恢复文件');
     }
+    final keysBytes = files.remove(providerKeysPath);
     files.removeWhere(
       (path, _) => !selected.contains(DataCategory.forPath(path)),
     );
     _checkSize(files);
-    return files;
+    return DataPackage(
+      files,
+      keysBytes == null ? null : _decodeProviderKeys(keysBytes),
+    );
+  }
+
+  static Map<String, String> _decodeProviderKeys(Uint8List bytes) {
+    final json = jsonDecode(utf8.decode(bytes));
+    if (json is! Map ||
+        json['schemaVersion'] != 1 ||
+        json['keys'] is! Map<String, dynamic>)
+      throw const FormatException('服务商密钥文件格式或版本无效');
+    final keys = <String, String>{};
+    for (final entry in (json['keys'] as Map<String, dynamic>).entries) {
+      // 密钥 ID 会拼进系统凭证的键名，必须与业务 ID 同样合法。
+      try {
+        JsonFileStore.validateSegment(entry.key);
+      } on ArgumentError {
+        throw const FormatException('服务商密钥文件包含无效的服务商 ID');
+      }
+      final key = entry.value;
+      if (key is! String || key.trim().isEmpty)
+        throw const FormatException('服务商密钥为空或类型无效');
+      keys[entry.key] = key;
+    }
+    return keys;
   }
 
   /// 先完整解析和在隔离目录中校验，再整体替换。失败不会留下半份导入。
-  Future<List<String>> import(
+  /// 密钥只随结果返回，由调用方在数据提交后写入系统凭证。
+  Future<DataImportResult> import(
     Uint8List bytes,
     Set<DataCategory> selected, {
     required bool deleteOriginal,
     bool acceptMissingReferences = false,
   }) async {
-    final incoming = parse(bytes, selected);
+    final package = parse(bytes, selected);
+    final incoming = package.files;
     return DataAccess.forDirectory(directory).run(() async {
       final existing = await _snapshot();
       final merged = Map<String, Uint8List>.of(existing);
@@ -258,7 +302,11 @@ class DataTransferRepository {
           await file.writeAsBytes(entry.value, flush: true);
         }
         final warnings = await _validate(stage, incoming.keys);
-        if (warnings.isNotEmpty && !acceptMissingReferences) return warnings;
+        if (warnings.isNotEmpty && !acceptMissingReferences)
+          return DataImportResult(
+            warnings: warnings,
+            providerKeys: package.providerKeys,
+          );
         final backup = DataAccess.backup(directory);
         await directory.rename(backup.path);
         try {
@@ -273,7 +321,7 @@ class DataTransferRepository {
         } on FileSystemException {
           /* 启动恢复 */
         }
-        return <String>[];
+        return DataImportResult(providerKeys: package.providerKeys);
       } finally {
         if (await stage.exists()) await stage.delete(recursive: true);
       }

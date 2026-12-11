@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../pages/workspace/workspace_page.dart';
+import '../pages/workspace/sidebar_workspace_page.dart';
 
 /// 侧边栏的两个分栏：聊天导航与创作空间。
 enum SidebarTab {
@@ -147,9 +147,9 @@ class _AppSidebarState extends State<AppSidebar> {
     ],
   );
 
-  /// 暂时直接复用创作空间页面，只是省去页面骨架。
+  /// 侧边栏使用独立页面；完整创作空间仍从“更多”中进入。
   Widget _workspaceTab() =>
-      WorkspacePage(embedded: true, onExpand: widget.onOpenWorkspace);
+      SidebarWorkspacePage(onOpenWorkspace: widget.onOpenWorkspace);
 
   Widget _bottomBar(bool compact) => Padding(
     padding: EdgeInsets.fromLTRB(16, compact ? 6 : 8, 8, compact ? 6 : 8),
